@@ -24,8 +24,8 @@ you can apply those manually from the per-family branch.
 
 - `accessibility.patch` — partial (24/61 commits); requires: emoji-font, pronouns, threads, issue-widget, themes; see `accessibility.skipped`
 - `issue-tracker.patch` — partial (1/2 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility; see `issue-tracker.skipped`
-- `idb-retry.patch` — partial (5/19 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility, issue-tracker, multi-account; see `idb-retry.skipped`
-- `ux-fixes.patch` — partial (59/143 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility, issue-tracker, multi-account, idb-retry; see `ux-fixes.skipped`
+- `idb-retry.patch` — partial (5/20 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility, issue-tracker, multi-account; see `idb-retry.skipped`
+- `ux-fixes.patch` — partial (59/144 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility, issue-tracker, multi-account, idb-retry; see `ux-fixes.skipped`
 - `navigate-unread.patch` — partial (1/11 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility, issue-tracker, multi-account, idb-retry, ux-fixes; see `navigate-unread.skipped`
 - `bridged-chat.patch` — partial (3/4 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility, issue-tracker, multi-account, idb-retry, ux-fixes, navigate-unread; see `bridged-chat.skipped`
 - `invite-resilience.patch` — partial (1/6 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility, issue-tracker, multi-account, idb-retry, ux-fixes, navigate-unread, bridged-chat; see `invite-resilience.skipped`
@@ -41,4 +41,4 @@ set; fetch the per-family branch on GitHub:
 - `markdown-parser` — `git fetch github markdown-parser`
 - `settings-sync` — `git fetch github settings-sync`
 
-_Generated 2026-12-07T21:07:57Z_
+_Generated 2026-12-07T22:44:19Z_

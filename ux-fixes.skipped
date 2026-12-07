@@ -82,3 +82,4 @@ d1fc6167  ux-fixes: render bundled URL previews instead of refetching (no load-t
 385a2f15  ux-fixes: cut the README claims that don't survive checking
 c92742c7  ux-fixes: document the queued (non-aborting) sliding-sync resend
 da821668  ux-fixes: persona avatar uploads stop undoing edits and racing each other
+e49c639c  ux-fixes: validate http/https on bundled URL previews and guard non-string OG fields

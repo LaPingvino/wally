@@ -12,3 +12,4 @@ afd1c75f  idb-retry: banner during auto-repair reload
 a6b84e02  idb-retry: log device key fingerprints to detect identity rotation
 b8ddbbd1  idb-retry: gate unhandledrejection auto-repair on confirmed probe failure
 69de4661  idb-retry: simplify recovery splash copy
+4c071d59  idb-retry: purge crypto checkpoint on logout, isolate multi-account logout, and await IDB deletion
