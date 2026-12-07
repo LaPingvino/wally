@@ -181,13 +181,65 @@ export const clearCacheAndReload = async (mx: MatrixClient) => {
   window.location.reload();
 };
 
+const deleteDatabaseSafe = (name: string, timeoutMs = 2000): Promise<void> =>
+  new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    try {
+      const req = window.indexedDB.deleteDatabase(name);
+      req.onsuccess = done;
+      req.onerror = done;
+      req.onblocked = done;
+    } catch {
+      done();
+    }
+  });
+
+export const clearCryptoCheckpoint = async (userId?: string): Promise<void> => {
+  try {
+    if (!userId) {
+      await caches.delete(CHECKPOINT_CACHE);
+      return;
+    }
+    const cache = await caches.open(CHECKPOINT_CACHE);
+    const reqs = await cache.keys();
+    await Promise.all(
+      reqs.map((r) => {
+        try {
+          const name = decodeURIComponent(new URL(r.url).pathname).replace(/^\//, '');
+          if (name.includes(userId)) return cache.delete(r);
+        } catch {
+          /* ignore */
+        }
+        return Promise.resolve(false);
+      })
+    );
+  } catch {
+    // ignore
+  }
+};
+
 export const logoutClient = async (mx: MatrixClient) => {
   const slotStr = sessionStorage.getItem('wally-account-slot');
   const slot = slotStr !== null ? parseInt(slotStr, 10) : null;
   const isSecondary =
     window.location.pathname.startsWith('/account/') || slot !== null;
+  const userId = mx.getUserId() ?? undefined;
 
-  await clearSessionBackup();
+  // Never let secondary logout wipe the primary account's session backup or
+  // checkpoint blobs; purge only the logged-out account's crypto checkpoint.
+  if (isSecondary) {
+    await clearCryptoCheckpoint(userId);
+  } else {
+    await clearSessionBackup();
+    await clearCryptoCheckpoint(userId);
+  }
   pushSessionToSW();
   mx.stopClient();
   try {
@@ -205,23 +257,33 @@ export const logoutClient = async (mx: MatrixClient) => {
       const pathSlotMatch = window.location.pathname.match(/^\/account\/(\d+)/);
       if (pathSlotMatch) removeSecondarySession(parseInt(pathSlotMatch[1], 10));
     }
+    // Keep session backup synchronized with remaining secondary sessions.
+    await backupSessionToCache();
     window.location.assign('/');
   } else {
+    // Remove primary session keys without silently destroying secondary accounts' tokens.
+    const secondary = window.localStorage.getItem(SECONDARY_SESSIONS_KEY);
     window.localStorage.clear();
+    if (secondary) {
+      window.localStorage.setItem(SECONDARY_SESSIONS_KEY, secondary);
+    } else {
+      await clearCryptoCheckpoint();
+    }
     window.location.reload();
   }
 };
 
 export const clearLoginData = async () => {
   await clearSessionBackup();
+  await clearCryptoCheckpoint();
   const dbs = await window.indexedDB.databases();
 
-  dbs.forEach((idbInfo) => {
-    const { name } = idbInfo;
-    if (name) {
-      window.indexedDB.deleteDatabase(name);
-    }
-  });
+  await Promise.all(
+    dbs
+      .map((idbInfo) => idbInfo.name)
+      .filter((name): name is string => Boolean(name))
+      .map((name) => deleteDatabaseSafe(name))
+  );
 
   window.localStorage.clear();
   window.location.reload();
@@ -354,9 +416,12 @@ export const repairIDBAndReload = async () => {
     // ignore
   }
   const dbs = await window.indexedDB.databases();
-  dbs.forEach(({ name }) => {
-    if (name) window.indexedDB.deleteDatabase(name);
-  });
+  await Promise.all(
+    dbs
+      .map(({ name }) => name)
+      .filter((name): name is string => Boolean(name))
+      .map((name) => deleteDatabaseSafe(name))
+  );
   window.location.reload();
 };
 
@@ -597,11 +662,12 @@ async function dumpIDB(dbName: string): Promise<DbDump | null> {
         };
       }
 
-      tx.onerror = () => {
-        // Best-effort: return whatever stores already finished.
+      const finishBestEffort = () => {
         db.close();
         resolve(dump);
       };
+      tx.onerror = finishBestEffort;
+      tx.onabort = finishBestEffort;
     };
   });
 }
@@ -609,11 +675,7 @@ async function dumpIDB(dbName: string): Promise<DbDump | null> {
 async function restoreIDB(dump: DbDump): Promise<boolean> {
   // Wipe the live DB first. We're called from the recovery path where
   // the live DB is already presumed broken or being replaced.
-  await new Promise<void>((r) => {
-    const req = indexedDB.deleteDatabase(dump.name);
-    req.onsuccess = () => r();
-    req.onerror = () => r();
-  });
+  await deleteDatabaseSafe(dump.name);
 
   return new Promise((resolve) => {
     const open = indexedDB.open(dump.name, dump.version);
@@ -784,8 +846,10 @@ async function restoreFromCheckpoint(): Promise<boolean> {
   // Also delete the sync store — it'll rebuild from server.
   const userId = localStorage.getItem('wally_user_id');
   if (userId) {
-    indexedDB.deleteDatabase(`sync${userId}`);
-    indexedDB.deleteDatabase('web-sync-store');
+    await Promise.all([
+      deleteDatabaseSafe(`sync${userId}`),
+      deleteDatabaseSafe('web-sync-store'),
+    ]);
   }
 
   if (restored) {
