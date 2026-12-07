@@ -18,6 +18,16 @@ import { onEnterOrSpace } from '../../utils/keyboard';
 
 const linkStyles = { color: color.Success.Main };
 
+const safeHttpUrl = (raw: unknown): string | null => {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null;
+  } catch {
+    return null;
+  }
+};
+
 // URL previews are strictly background work. Without throttling, a room full of links fires 100+
 // getUrlPreview calls on mount, saturating the browser's ~6-connection-per-host pool and delaying the
 // sliding-sync long-poll and outgoing sends queued behind them. Two guards keep the live message path
@@ -143,7 +153,7 @@ export const UrlPreviewCard = as<'div', { url: string; ts: number; preview?: IPr
           {imgUrl && (
             <ImageOverlay
               src={imgUrl}
-              alt={prev['og:title']}
+              alt={typeof prev['og:title'] === 'string' ? prev['og:title'] : ''}
               viewer={viewer}
               requestClose={() => {
                 setViewer(false);
@@ -152,25 +162,44 @@ export const UrlPreviewCard = as<'div', { url: string; ts: number; preview?: IPr
             />
           )}
           <UrlPreviewContent>
-            <Text
-              style={linkStyles}
-              truncate
-              as="a"
-              href={url}
-              target="_blank"
-              rel="noreferrer"
-              size="T200"
-              priority="300"
-            >
-              {typeof prev['og:site_name'] === 'string' && `${prev['og:site_name']} | `}
-              {tryDecodeURIComponent(url)}
-            </Text>
-            <Text truncate priority="400">
-              <b>{prev['og:title']}</b>
-            </Text>
-            <Text size="T200" priority="300">
-              <UrlPreviewDescription>{prev['og:description']}</UrlPreviewDescription>
-            </Text>
+            {(() => {
+              const safeUrl = safeHttpUrl(url);
+              const title = typeof prev['og:title'] === 'string' ? prev['og:title'] : '';
+              const desc = typeof prev['og:description'] === 'string' ? prev['og:description'] : '';
+              return (
+                <>
+                  {safeUrl ? (
+                    <Text
+                      style={linkStyles}
+                      truncate
+                      as="a"
+                      href={safeUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      size="T200"
+                      priority="300"
+                    >
+                      {typeof prev['og:site_name'] === 'string' && `${prev['og:site_name']} | `}
+                      {tryDecodeURIComponent(safeUrl)}
+                    </Text>
+                  ) : (
+                    <Text truncate size="T200" priority="300">
+                      {typeof prev['og:site_name'] === 'string' ? prev['og:site_name'] : ''}
+                    </Text>
+                  )}
+                  {title && (
+                    <Text truncate priority="400">
+                      <b>{title}</b>
+                    </Text>
+                  )}
+                  {desc && (
+                    <Text size="T200" priority="300">
+                      <UrlPreviewDescription>{desc}</UrlPreviewDescription>
+                    </Text>
+                  )}
+                </>
+              );
+            })()}
           </UrlPreviewContent>
         </>
       );

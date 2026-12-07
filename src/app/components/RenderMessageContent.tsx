@@ -75,7 +75,15 @@ export function RenderMessageContent({
         return (
           <UrlPreviewHolder>
             {cards.map((p, i) => {
-              const matched = typeof p['matched_url'] === 'string' ? p['matched_url'] : '';
+              let matched = '';
+              if (typeof p['matched_url'] === 'string') {
+                try {
+                  const u = new URL(p['matched_url']);
+                  if (u.protocol === 'https:' || u.protocol === 'http:') matched = u.href;
+                } catch {
+                  matched = '';
+                }
+              }
               return <UrlPreviewCard key={matched || i} url={matched} ts={ts} preview={p} />;
             })}
           </UrlPreviewHolder>
