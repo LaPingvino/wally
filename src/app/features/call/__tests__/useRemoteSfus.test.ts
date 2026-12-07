@@ -33,6 +33,22 @@ describe('remoteServiceUrls', () => {
   it("doesn't take our own SFU for a remote one over a trailing slash", () => {
     expect(remoteServiceUrls([member('@a:x', 'A', `${OWN}/`)], OWN, me)).toEqual([]);
   });
+
+  it('rejects non-https, query-injected, and loopback SFU URLs and caps fan-out', () => {
+    const bad = [
+      member('@a:x', 'A1', 'http://evil.example'),
+      member('@a:x', 'A2', 'https://evil.example/steal?x=1'),
+      member('@a:x', 'A3', 'https://evil.example#frag'),
+      member('@a:x', 'A4', 'https://127.0.0.1:8448'),
+      member('@a:x', 'A5', 'javascript:alert(1)'),
+    ];
+    expect(remoteServiceUrls(bad, OWN, me)).toEqual([]);
+
+    const flood = Array.from({ length: 20 }, (_, i) =>
+      member(`@u${i}:s${i}.example`, `D${i}`, `https://sfu${i}.example`),
+    );
+    expect(remoteServiceUrls(flood, OWN, me)).toHaveLength(8);
+  });
 });
 
 describe('mergeParticipants', () => {

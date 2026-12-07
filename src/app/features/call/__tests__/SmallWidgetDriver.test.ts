@@ -9,7 +9,11 @@ import {
 import { SmallWidgetDriver, isOwnIssueWidget } from '../SmallWidgetDriver';
 import type { MatrixClient } from 'matrix-js-sdk';
 
-function makeDriver(getVersions: () => Promise<unknown>, templateUrl?: string) {
+function makeDriver(
+  getVersions: () => Promise<unknown>,
+  templateUrl?: string,
+  extraAllowed: Array<import('matrix-widget-api').Capability> = [],
+) {
   const mockMx = {
     getSafeUserId: () => '@alice:example.com',
     getUserId: () => '@alice:example.com',
@@ -20,7 +24,7 @@ function makeDriver(getVersions: () => Promise<unknown>, templateUrl?: string) {
 
   return new SmallWidgetDriver(
     mockMx,
-    [],
+    extraAllowed,
     { templateUrl, name: 'Test widget' } as any,
     WidgetKind.Room,
     true,
@@ -34,44 +38,56 @@ const DELAYED_CAPS = new Set([
 ]);
 
 describe('SmallWidgetDriver.validateCapabilities', () => {
-  it('grants delayed-event caps when server supports MSC4157', async () => {
-    const driver = makeDriver(() =>
-      Promise.resolve({ unstable_features: { 'org.matrix.msc4157': true } }),
+  it('grants delayed-event caps when explicitly allowed and server supports MSC4157', async () => {
+    const driver = makeDriver(
+      () => Promise.resolve({ unstable_features: { 'org.matrix.msc4157': true } }),
+      undefined,
+      [...DELAYED_CAPS],
     );
     const result = await driver.validateCapabilities(new Set(DELAYED_CAPS));
     expect(result.has(MatrixCapabilities.MSC4157SendDelayedEvent)).toBe(true);
     expect(result.has(MatrixCapabilities.MSC4157UpdateDelayedEvent)).toBe(true);
   });
 
-  it('grants delayed-event caps when server supports MSC4140 (legacy flag)', async () => {
-    const driver = makeDriver(() =>
-      Promise.resolve({ unstable_features: { 'org.matrix.msc4140': true } }),
+  it('grants delayed-event caps when explicitly allowed and server supports MSC4140 (legacy flag)', async () => {
+    const driver = makeDriver(
+      () => Promise.resolve({ unstable_features: { 'org.matrix.msc4140': true } }),
+      undefined,
+      [...DELAYED_CAPS],
     );
     const result = await driver.validateCapabilities(new Set(DELAYED_CAPS));
     expect(result.has(MatrixCapabilities.MSC4157SendDelayedEvent)).toBe(true);
   });
 
   it('strips delayed-event caps when server has no MSC4157/MSC4140', async () => {
-    const driver = makeDriver(() => Promise.resolve({ unstable_features: {} }));
+    const driver = makeDriver(
+      () => Promise.resolve({ unstable_features: {} }),
+      undefined,
+      [...DELAYED_CAPS],
+    );
     const result = await driver.validateCapabilities(new Set(DELAYED_CAPS));
     expect(result.has(MatrixCapabilities.MSC4157SendDelayedEvent)).toBe(false);
     expect(result.has(MatrixCapabilities.MSC4157UpdateDelayedEvent)).toBe(false);
   });
 
   it('strips delayed-event caps when unstable_features is missing', async () => {
-    const driver = makeDriver(() => Promise.resolve({}));
+    const driver = makeDriver(() => Promise.resolve({}), undefined, [...DELAYED_CAPS]);
     const result = await driver.validateCapabilities(new Set(DELAYED_CAPS));
     expect(result.has(MatrixCapabilities.MSC4157SendDelayedEvent)).toBe(false);
   });
 
   it('strips delayed-event caps when getVersions() throws', async () => {
-    const driver = makeDriver(() => Promise.reject(new Error('Network error')));
+    const driver = makeDriver(
+      () => Promise.reject(new Error('Network error')),
+      undefined,
+      [...DELAYED_CAPS],
+    );
     const result = await driver.validateCapabilities(new Set(DELAYED_CAPS));
     expect(result.has(MatrixCapabilities.MSC4157SendDelayedEvent)).toBe(false);
     expect(result.has(MatrixCapabilities.MSC4157UpdateDelayedEvent)).toBe(false);
   });
 
-  it('grants allowed capabilities the widget asks for', async () => {
+  it('grants benign display capabilities the widget asks for', async () => {
     const driver = makeDriver(() => Promise.resolve({ unstable_features: {} }));
     const caps = new Set([MatrixCapabilities.AlwaysOnScreen, MatrixCapabilities.Screenshots]);
     const result = await driver.validateCapabilities(caps);
@@ -79,9 +95,31 @@ describe('SmallWidgetDriver.validateCapabilities', () => {
     expect(result.has(MatrixCapabilities.Screenshots)).toBe(true);
   });
 
-  it('refuses capabilities outside the allowed set (other rooms, all rooms)', async () => {
-    const driver = makeDriver(() => Promise.resolve({ unstable_features: {} }));
-    const result = await driver.validateCapabilities(
+  it('denies room messages, redactions, call E2EE keys, TURN, and timeline to untrusted room widgets', async () => {
+    const stranger = makeDriver(() => Promise.resolve({ unstable_features: { 'org.matrix.msc4157': true } }), 'https://evil.example/widget.html');
+    const result = await stranger.validateCapabilities(
+      new Set([
+        'org.matrix.msc2762.timeline:*',
+        'org.matrix.msc2762.timeline:!room:example.com',
+        'org.matrix.msc2762.state:!room:example.com',
+        WidgetEventCapability.forRoomEvent(EventDirection.Receive, 'm.room.message').raw,
+        WidgetEventCapability.forRoomEvent(EventDirection.Send, 'm.room.message').raw,
+        WidgetEventCapability.forRoomEvent(EventDirection.Send, 'm.room.redaction').raw,
+        WidgetEventCapability.forRoomEvent(EventDirection.Receive, 'io.element.call.encryption_keys').raw,
+        WidgetEventCapability.forToDeviceEvent(EventDirection.Receive, 'io.element.call.encryption_keys').raw,
+        MatrixCapabilities.MSC3846TurnServers,
+        MatrixCapabilities.MSC4157SendDelayedEvent,
+      ]),
+    );
+    expect([...result]).toEqual([]);
+  });
+
+  it("refuses other-room capabilities even for Wally's own issue widget", async () => {
+    const own = makeDriver(
+      () => Promise.resolve({ unstable_features: {} }),
+      `${window.location.origin}/widget.html?roomId=x`,
+    );
+    const result = await own.validateCapabilities(
       new Set([
         'org.matrix.msc2762.timeline:*',
         'org.matrix.msc2762.timeline:!other:example.com',
@@ -107,7 +145,7 @@ describe('SmallWidgetDriver.validateCapabilities', () => {
     const getVersions = vi.fn().mockResolvedValue({
       unstable_features: { 'org.matrix.msc4157': true },
     });
-    const driver = makeDriver(getVersions);
+    const driver = makeDriver(getVersions, undefined, [...DELAYED_CAPS]);
     await driver.validateCapabilities(new Set(DELAYED_CAPS));
     await driver.validateCapabilities(new Set(DELAYED_CAPS));
     expect(getVersions).toHaveBeenCalledTimes(1);

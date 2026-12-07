@@ -508,7 +508,9 @@ export function CallView({ room }: { room: Room }) {
                         outlined
                         aria-label={guestLinkCopied ? 'Guest link copied' : 'Invite guest to call'}
                         onClick={() => {
-                          const joinUrl = `${wallyConference.endpoint}/${encodeURIComponent(room.roomId)}`;
+                          const base = (wallyConference.endpoint ?? '').trim().replace(/\/+$/, '');
+                          if (!/^https:\/\//i.test(base)) return;
+                          const joinUrl = `${base}/${encodeURIComponent(room.roomId)}`;
                           navigator.clipboard.writeText(joinUrl);
                           setGuestLinkCopied(true);
                           setTimeout(() => setGuestLinkCopied(false), 2000);

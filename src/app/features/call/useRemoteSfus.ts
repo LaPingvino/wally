@@ -12,15 +12,50 @@ import type { BaseKeyProvider } from 'livekit-client';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { MatrixRTCSessionEvent } from 'matrix-js-sdk/lib/matrixrtc/MatrixRTCSession';
 import type { CallMembership } from 'matrix-js-sdk/lib/matrixrtc/CallMembership';
-import { fetchSfuToken, normalizeServiceUrl } from '../../hooks/useSfuToken';
+import { fetchSfuToken, validateServiceUrl } from '../../hooks/useSfuToken';
+import { isOwnServerHost } from './BreakoutPanel';
 import { callDebug } from './callDebug';
 
-/** The SFU a member publishes on: its first livekit focus with a service URL. */
+/** Cap concurrent remote SFU connections to prevent N-worker DoS from forged m.call.member events. */
+export const MAX_REMOTE_SFUS = 8;
+
+const approvedRemoteSfuHosts = new Set<string>();
+const declinedRemoteSfuHosts = new Set<string>();
+
+function confirmRemoteSfuHost(serviceUrl: string, mx: MatrixClient): boolean {
+  let host: string;
+  try {
+    host = new URL(serviceUrl).host;
+  } catch {
+    return false;
+  }
+  let hsHost = '';
+  try {
+    hsHost = new URL(mx.getHomeserverUrl()).host;
+  } catch {
+    /* no homeserver URL */
+  }
+  const appHost = typeof window !== 'undefined' ? window.location.host : '';
+  const home = isOwnServerHost(host, mx.getDomain()) || host === hsHost || host === appHost;
+  if (home || approvedRemoteSfuHosts.has(host)) return true;
+  if (declinedRemoteSfuHosts.has(host)) return false;
+  if (typeof window === 'undefined' || typeof window.confirm !== 'function') return false;
+  // eslint-disable-next-line no-alert
+  const ok = window.confirm(
+    `Call participants are using a remote media server at ${host}. Connecting to hear/see them sends ` +
+      `proof of your Matrix identity (${mx.getUserId()}) to ${host}. Continue?`
+  );
+  if (ok) approvedRemoteSfuHosts.add(host);
+  else declinedRemoteSfuHosts.add(host);
+  return ok;
+}
+
+/** The SFU a member publishes on: its first valid https livekit focus with a service URL. */
 export function memberServiceUrl(m: CallMembership): string | undefined {
   const foci = (m.getPreferredFoci?.() ?? []) as Array<{ type?: string; livekit_service_url?: string }>;
   const url = foci.find((f) => (f.type === 'livekit' || f.type === 'm.livekit') && f.livekit_service_url)
     ?.livekit_service_url;
-  return url ? normalizeServiceUrl(url) : undefined;
+  return url ? validateServiceUrl(url) : undefined;
 }
 
 /** LiveKit identity → the SFU that member publishes on ("user:device", the legacy identity). */
@@ -45,7 +80,7 @@ export function remoteServiceUrls(
     const url = memberServiceUrl(m);
     if (url && url !== ownServiceUrl) urls.add(url);
   });
-  return [...urls].sort();
+  return [...urls].sort().slice(0, MAX_REMOTE_SFUS);
 }
 
 /**
@@ -79,6 +114,10 @@ type Connection = { serviceUrl: string; room: Room };
 export class RemoteSfuPool {
   private conns = new Map<string, Room>();
 
+  private disposers = new Map<string, () => void>();
+
+  private lastKeyProvider: BaseKeyProvider | undefined;
+
   private readonly mx: MatrixClient;
 
   private readonly onChange: () => void;
@@ -93,12 +132,19 @@ export class RemoteSfuPool {
   }
 
   sync(roomId: string | null, wanted: string[], keyProvider: BaseKeyProvider | undefined): void {
+    // If E2EE toggled (keyProvider changed), tear down existing remote rooms so they
+    // reconnect with the matching E2EE Worker state.
+    if (keyProvider !== this.lastKeyProvider) {
+      this.close();
+      this.lastKeyProvider = keyProvider;
+    }
     const wantedSet = new Set(roomId ? wanted : []);
     let changed = false;
-    this.conns.forEach((room, url) => {
+    this.conns.forEach((_room, url) => {
       if (wantedSet.has(url)) return;
       callDebug('sfu', 'Leaving remote SFU', { url });
-      room.disconnect();
+      this.disposers.get(url)?.();
+      this.disposers.delete(url);
       this.conns.delete(url);
       changed = true;
     });
@@ -111,24 +157,30 @@ export class RemoteSfuPool {
   }
 
   close(): void {
-    this.conns.forEach((room) => room.disconnect());
+    this.disposers.forEach((dispose) => dispose());
+    this.disposers.clear();
     this.conns.clear();
   }
 
   private open(url: string, roomId: string, keyProvider: BaseKeyProvider | undefined): void {
+    if (!confirmRemoteSfuHost(url, this.mx)) {
+      callDebug('sfu', 'User declined remote SFU', { url });
+      return;
+    }
+    const worker = keyProvider
+      ? new Worker(new URL('livekit-client/e2ee-worker', import.meta.url), { type: 'module' })
+      : undefined;
     const lkRoom = new Room({
       adaptiveStream: true,
       dynacast: true,
-      ...(keyProvider
-        ? {
-            e2ee: {
-              keyProvider,
-              worker: new Worker(new URL('livekit-client/e2ee-worker', import.meta.url), { type: 'module' }),
-            },
-          }
-        : {}),
+      ...(keyProvider && worker ? { e2ee: { keyProvider, worker } } : {}),
     });
+    const dispose = () => {
+      lkRoom.disconnect();
+      worker?.terminate();
+    };
     this.conns.set(url, lkRoom);
+    this.disposers.set(url, dispose);
     [
       RoomEvent.ParticipantConnected,
       RoomEvent.ParticipantDisconnected,
@@ -143,16 +195,25 @@ export class RemoteSfuPool {
       try {
         callDebug('sfu', 'Joining remote SFU (subscribe-only)', { url });
         const { url: lkUrl, jwt } = await fetchSfuToken(this.mx, url, roomId, this.mx.getDeviceId() ?? 'UNKNOWN');
-        if (!current()) return;
+        if (!current()) {
+          dispose();
+          return;
+        }
         if (keyProvider) await lkRoom.setE2EEEnabled(true);
         await lkRoom.connect(lkUrl, jwt, { autoSubscribe: true });
         if (!current()) {
-          lkRoom.disconnect();
+          dispose();
           return;
         }
         callDebug('sfu', 'Remote SFU connected', { url, participants: lkRoom.remoteParticipants.size });
       } catch (e) {
         callDebug('error', 'Remote SFU connection failed', { url, e });
+        if (current()) {
+          this.conns.delete(url);
+          this.disposers.delete(url);
+          dispose();
+          this.onChange();
+        }
       }
     })();
   }

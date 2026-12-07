@@ -8,6 +8,52 @@ export interface SfuTokenResult {
 }
 
 /**
+ * Validate an lk-jwt-service URL before sending the user's OpenID token to it:
+ * must be https:, carry no credentials/query/fragment (prevents `?`/fragment
+ * injection before `/sfu/get`), and never target loopback/private literals
+ * unless the app itself is served from that host.
+ */
+export function validateServiceUrl(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  let u: URL;
+  try {
+    u = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (u.protocol !== 'https:') return undefined;
+  if (u.username || u.password || u.search || u.hash) return undefined;
+  const host = u.hostname.toLowerCase();
+  const appHost = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+  const isLoopback =
+    host === 'localhost' ||
+    host === '0.0.0.0' ||
+    host === '[::1]' ||
+    host === '::1' ||
+    /^127\./.test(host);
+  if (isLoopback && host !== appHost) return undefined;
+  return normalizeServiceUrl(u.href);
+}
+
+/** Validate the LiveKit WebSocket URL returned by an SFU token endpoint. */
+export function validateLiveKitUrl(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error('SFU returned an empty LiveKit URL');
+  }
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new Error('SFU returned an invalid LiveKit URL');
+  }
+  if (u.protocol !== 'wss:' && u.protocol !== 'https:') {
+    throw new Error(`Refusing non-TLS LiveKit URL (${u.protocol})`);
+  }
+  return u.href;
+}
+
+/**
  * Fetches a LiveKit JWT from lk-jwt-service.
  *
  * Flow: get OpenID token from homeserver -> POST to lk-jwt-service /sfu/get -> receive JWT + LK URL.
@@ -18,14 +64,18 @@ export async function fetchSfuToken(
   roomId: string,
   deviceId: string,
 ): Promise<SfuTokenResult> {
+  const safeServiceUrl = validateServiceUrl(serviceUrl);
+  if (!safeServiceUrl) {
+    throw new Error(`Refusing unsafe SFU service URL: ${serviceUrl}`);
+  }
   callDebug('sfu', 'Requesting OpenID token from homeserver');
 
   // matrix-js-sdk's getOpenIdToken returns { access_token, token_type, matrix_server_name, expires_in }
   const openIdToken = await mx.getOpenIdToken();
 
-  callDebug('sfu', 'Got OpenID token, requesting SFU JWT', { serviceUrl, roomId });
+  callDebug('sfu', 'Got OpenID token, requesting SFU JWT', { serviceUrl: safeServiceUrl, roomId });
 
-  const resp = await fetch(`${serviceUrl}/sfu/get`, {
+  const resp = await fetch(`${safeServiceUrl}/sfu/get`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -46,9 +96,13 @@ export async function fetchSfuToken(
   }
 
   const data = await resp.json();
-  callDebug('sfu', 'Got SFU token', { url: data.url });
+  const safeLkUrl = validateLiveKitUrl(data.url);
+  if (typeof data.jwt !== 'string' || !data.jwt) {
+    throw new Error('SFU returned an empty JWT');
+  }
+  callDebug('sfu', 'Got SFU token', { url: safeLkUrl });
 
-  return { jwt: data.jwt, url: data.url };
+  return { jwt: data.jwt, url: safeLkUrl };
 }
 
 /**

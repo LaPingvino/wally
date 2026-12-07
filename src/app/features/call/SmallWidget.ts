@@ -118,16 +118,21 @@ export class SmallWidget extends EventEmitter {
     this.messaging.on('action:org.matrix.msc2876.read_events', (ev: CustomEvent) => {
       const room = this.client.getRoom(this.roomId);
       const events: Partial<IEvent>[] = [];
-      const { type } = ev.detail.data;
-      // Answer only state the widget may read (audit 2026-11-08: this answered any type);
-      // anything else goes to widget-api's own capability-checked handler.
-      // A request without state_key is a timeline read, which this state answer doesn't serve.
+      const { type, state_key: stateKey, limit } = ev.detail.data;
+      // Answer only state the widget may read, respecting both specific state_key and limit.
+      const requiredCap =
+        typeof type === 'string' && typeof stateKey === 'string'
+          ? WidgetEventCapability.forStateEvent(EventDirection.Receive, type, stateKey).raw
+          : typeof type === 'string'
+            ? WidgetEventCapability.forStateEvent(EventDirection.Receive, type).raw
+            : '';
       const canRead =
         typeof type === 'string' &&
-        ev.detail.data.state_key !== undefined &&
-        this.messaging?.hasCapability(
-          WidgetEventCapability.forStateEvent(EventDirection.Receive, type).raw
-        );
+        stateKey !== undefined &&
+        (this.messaging?.hasCapability(requiredCap) ||
+          this.messaging?.hasCapability(
+            WidgetEventCapability.forStateEvent(EventDirection.Receive, type).raw
+          ));
       if (!canRead) return undefined;
 
       ev.preventDefault();
@@ -139,11 +144,18 @@ export class SmallWidget extends EventEmitter {
         return this.messaging?.transport.reply(ev.detail, { events });
       }
 
+      const max = typeof limit === 'number' && limit > 0 ? limit : Infinity;
       const stateEvents = state.events?.get(type);
-
-      Array.from(stateEvents?.values() ?? []).forEach((eventObject) => {
-        events.push(eventObject.event);
-      });
+      if (typeof stateKey === 'string') {
+        const single = stateEvents?.get(stateKey);
+        if (single) events.push(single.getEffectiveEvent());
+      } else {
+        Array.from(stateEvents?.values() ?? [])
+          .slice(0, max)
+          .forEach((eventObject) => {
+            events.push(eventObject.getEffectiveEvent());
+          });
+      }
 
       return this.messaging?.transport.reply(ev.detail, { events });
     });
@@ -176,7 +188,7 @@ export class SmallWidget extends EventEmitter {
   }
 
   private onEvent = (ev: MatrixEvent): void => {
-    this.client.decryptEventIfNeeded(ev);
+    void this.client.decryptEventIfNeeded(ev).catch(() => {});
     this.feedEvent(ev);
   };
 
@@ -189,9 +201,13 @@ export class SmallWidget extends EventEmitter {
   };
 
   private onToDeviceEvent = async (ev: MatrixEvent): Promise<void> => {
-    await this.client.decryptEventIfNeeded(ev);
-    if (ev.isDecryptionFailure()) return;
-    await this.messaging?.feedToDevice(ev.getEffectiveEvent() as IRoomEvent, ev.isEncrypted());
+    try {
+      await this.client.decryptEventIfNeeded(ev);
+      if (ev.isDecryptionFailure()) return;
+      await this.messaging?.feedToDevice(ev.getEffectiveEvent() as IRoomEvent, ev.isEncrypted());
+    } catch {
+      // ignore decryption or stopped-widget transport failures
+    }
   };
 
   /**

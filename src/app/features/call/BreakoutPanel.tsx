@@ -16,6 +16,7 @@ import {
 } from 'folds';
 import { callDebug } from './callDebug';
 import { StateEvent } from '../../../types/matrix/room';
+import { validateLiveKitUrl } from '../../hooks/useSfuToken';
 
 export interface Breakout {
   id: string;
@@ -128,7 +129,9 @@ async function joinBreakoutRoom(
     const text = await resp.text();
     throw new Error(text);
   }
-  return resp.json();
+  const data = await resp.json();
+  data.livekit_url = validateLiveKitUrl(data.livekit_url);
+  return data;
 }
 
 export function BreakoutPanel({
@@ -230,7 +233,9 @@ export function BreakoutPanel({
 
   const handleCopyGuestLink = useCallback(
     (breakoutId: string) => {
-      const joinUrl = `${endpoint}/${encodeURIComponent(room.roomId)}?breakout=${breakoutId}`;
+      if (breakoutEndpointProblem(endpoint)) return;
+      const base = endpoint.trim().replace(/\/+$/, '');
+      const joinUrl = `${base}/${encodeURIComponent(room.roomId)}?breakout=${encodeURIComponent(breakoutId)}`;
       navigator.clipboard.writeText(joinUrl);
     },
     [endpoint, room.roomId]

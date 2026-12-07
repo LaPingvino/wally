@@ -68,8 +68,12 @@ export const ISSUE_WIDGET_CAPABILITIES: Capability[] = [
   WidgetEventCapability.forStateEvent(EventDirection.Send, 'eu.kiefte.issue').raw,
   WidgetEventCapability.forStateEvent(EventDirection.Send, 'eu.kiefte.issues.schema').raw,
   WidgetEventCapability.forStateEvent(EventDirection.Receive, EventType.RoomPowerLevels).raw,
+  WidgetEventCapability.forStateEvent(EventDirection.Receive, EventType.RoomMember).raw,
   WidgetEventCapability.forRoomEvent(EventDirection.Receive, 'eu.kiefte.issue').raw,
-  // m.room.message and m.reaction send/receive are in the base (call) set already.
+  WidgetEventCapability.forRoomEvent(EventDirection.Receive, EventType.RoomMessage).raw,
+  WidgetEventCapability.forRoomEvent(EventDirection.Send, EventType.RoomMessage).raw,
+  WidgetEventCapability.forRoomEvent(EventDirection.Receive, EventType.Reaction).raw,
+  WidgetEventCapability.forRoomEvent(EventDirection.Send, EventType.Reaction).raw,
 ];
 
 export class SmallWidgetDriver extends WidgetDriver {
@@ -94,108 +98,22 @@ export class SmallWidgetDriver extends WidgetDriver {
     this.trusted = isOwnIssueWidget(forWidget?.templateUrl);
     this.widgetName = forWidget?.name || forWidget?.templateUrl || 'A widget';
 
+    // Least privilege by default: untrusted room widgets receive only explicitly
+    // passed capabilities plus benign display capabilities (Screenshots, AlwaysOnScreen).
+    // Never grant room message read/write, redaction, TURN servers, or live call E2EE
+    // keys to arbitrary room widgets (calls now use LiveKit directly, not SmallWidget).
     this.allowedCapabilities = new Set([
       ...allowedCapabilities,
-      ...(this.trusted ? ISSUE_WIDGET_CAPABILITIES : []),
       MatrixCapabilities.Screenshots,
-      // Add other base capabilities as needed, e.g., ElementWidgetCapabilities.RequiresClient
+      MatrixCapabilities.AlwaysOnScreen,
     ]);
 
-    // --- Capabilities specific to Element Call (or similar trusted widgets) ---
-    // This is a trusted Element Call widget that we control (adjust if not Element Call)
-    this.allowedCapabilities.add(MatrixCapabilities.AlwaysOnScreen);
-    this.allowedCapabilities.add(MatrixCapabilities.MSC3846TurnServers);
-    this.allowedCapabilities.add(MatrixCapabilities.MSC4157SendDelayedEvent);
-    this.allowedCapabilities.add(MatrixCapabilities.MSC4157UpdateDelayedEvent);
-    // Capability to access the room timeline (MSC2762)
-    this.allowedCapabilities.add(`org.matrix.msc2762.timeline:${inRoomId}`);
-    // Capability to read room state (MSC2762)
-    this.allowedCapabilities.add(`org.matrix.msc2762.state:${inRoomId}`);
-    this.allowedCapabilities.add(
-      WidgetEventCapability.forStateEvent(EventDirection.Receive, EventType.RoomMember).raw
-    );
-    this.allowedCapabilities.add(
-      WidgetEventCapability.forStateEvent(EventDirection.Receive, 'org.matrix.msc3401.call').raw
-    );
-    this.allowedCapabilities.add(
-      WidgetEventCapability.forStateEvent(EventDirection.Receive, EventType.RoomEncryption).raw
-    );
-    const clientUserId = this.mxClient.getSafeUserId();
-    // For the legacy membership type
-    this.allowedCapabilities.add(
-      WidgetEventCapability.forStateEvent(
-        EventDirection.Send,
-        'org.matrix.msc3401.call.member',
-        clientUserId
-      ).raw
-    );
-    const clientDeviceId = this.mxClient.getDeviceId();
-    if (clientDeviceId !== null) {
-      // For the session membership type compliant with MSC4143
-      this.allowedCapabilities.add(
-        WidgetEventCapability.forStateEvent(
-          EventDirection.Send,
-          'org.matrix.msc3401.call.member',
-          `_${clientUserId}_${clientDeviceId}`
-        ).raw
-      );
-      // Version with no leading underscore, for room versions whose auth rules allow it
-      this.allowedCapabilities.add(
-        WidgetEventCapability.forStateEvent(
-          EventDirection.Send,
-          'org.matrix.msc3401.call.member',
-          `${clientUserId}_${clientDeviceId}`
-        ).raw
-      );
-    }
-    this.allowedCapabilities.add(
-      WidgetEventCapability.forStateEvent(EventDirection.Receive, 'org.matrix.msc3401.call.member')
-        .raw
-    );
-    // for determining auth rules specific to the room version
-    this.allowedCapabilities.add(
-      WidgetEventCapability.forStateEvent(EventDirection.Receive, EventType.RoomCreate).raw
-    );
-
-    const sendRecvRoomEvents = [
-      'io.element.call.encryption_keys',
-      'org.matrix.rageshake_request',
-      EventType.Reaction,
-      EventType.RoomRedaction,
-      'io.element.call.reaction',
-      EventType.RoomMessage,
-    ];
-    // eslint-disable-next-line no-restricted-syntax
-    for (const eventType of sendRecvRoomEvents) {
-      this.allowedCapabilities.add(
-        WidgetEventCapability.forRoomEvent(EventDirection.Send, eventType).raw
-      );
-      this.allowedCapabilities.add(
-        WidgetEventCapability.forRoomEvent(EventDirection.Receive, eventType).raw
-      );
-    }
-
-    const sendRecvToDevice = [
-      EventType.CallInvite,
-      EventType.CallCandidates,
-      EventType.CallAnswer,
-      EventType.CallHangup,
-      EventType.CallReject,
-      EventType.CallSelectAnswer,
-      EventType.CallNegotiate,
-      EventType.CallSDPStreamMetadataChanged,
-      EventType.CallSDPStreamMetadataChangedPrefix,
-      EventType.CallReplaces,
-      EventType.CallEncryptionKeysPrefix,
-    ];
-    // eslint-disable-next-line no-restricted-syntax
-    for (const eventType of sendRecvToDevice) {
-      this.allowedCapabilities.add(
-        WidgetEventCapability.forToDeviceEvent(EventDirection.Send, eventType).raw
-      );
-      this.allowedCapabilities.add(
-        WidgetEventCapability.forToDeviceEvent(EventDirection.Receive, eventType).raw
-      );
+    if (this.trusted) {
+      ISSUE_WIDGET_CAPABILITIES.forEach((cap) => this.allowedCapabilities.add(cap));
+      if (inRoomId) {
+        this.allowedCapabilities.add(`org.matrix.msc2762.timeline:${inRoomId}`);
+        this.allowedCapabilities.add(`org.matrix.msc2762.state:${inRoomId}`);
+      }
     }
   }
 
