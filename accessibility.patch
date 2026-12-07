@@ -1829,7 +1829,7 @@ index 086c3a56f..9f475863f 100644
    if (dm) {
      return room.getAvatarFallbackMember()?.getMxcAvatarUrl();
 diff --git a/src/app/pages/client/ClientNonUIFeatures.tsx b/src/app/pages/client/ClientNonUIFeatures.tsx
-index 725935048..a0129caac 100644
+index 23bd48e64..65fe21586 100644
 --- a/src/app/pages/client/ClientNonUIFeatures.tsx
 +++ b/src/app/pages/client/ClientNonUIFeatures.tsx
 @@ -1,7 +1,7 @@
@@ -1841,7 +1841,7 @@ index 725935048..a0129caac 100644
  import { roomToUnreadAtom, unreadEqual, unreadInfoToUnread } from '../../state/room/roomToUnread';
  import LogoSVG from '../../../../public/res/svg/cinny.svg';
  import LogoUnreadSVG from '../../../../public/res/svg/cinny-unread.svg';
-@@ -239,8 +239,49 @@ function MessageNotifications() {
+@@ -238,8 +238,49 @@ function MessageNotifications() {
        }
      };
      mx.on(RoomEvent.Timeline, handleTimelineEvent);

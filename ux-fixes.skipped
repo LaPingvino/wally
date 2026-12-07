@@ -62,6 +62,11 @@ b58493b2  ux-fixes: actually enable SDK thread support (move threadSupport to st
 17398425  ux-fixes: narrow upload-item + nav-icon types (clears 24 type errors)
 d33b728a  ux-fixes: fix two test-only type errors
 cf684dad  ux-fixes: TS7-clean — EventEmitter named import + node types for tests
+2508bfdd  ux-fixes: flip the typecheck gate to tsgo (TS7 / Go compiler)
+e7fc38e7  ux-fixes: switch bundler to rolldown-vite (Rust) — faster build, smaller bundle
+f7baacc7  ux-fixes: proper vite 7 migration (vite-7-native plugins + es2022 target)
+edafaa92  ux-fixes: use rolldown's builtin inject (transform.inject), drop @rollup/plugin-inject
+40bb58e2  ux-fixes: migrate to rolldownOptions + plugin-react-oxc
 327f74ac  ux-fixes: confidence-gate unread badges so they stop flickering on boot
 75aeae26  ux-fixes: uncertain unread shows NOTHING (not a dot); don't regress classic sync
 9321f917  ux-fixes: count unread fully client-side (drop the server notification count)

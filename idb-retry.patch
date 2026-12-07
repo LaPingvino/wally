@@ -1,9 +1,9 @@
 diff --git a/src/app/pages/client/ClientNonUIFeatures.tsx b/src/app/pages/client/ClientNonUIFeatures.tsx
-index a0129caac..64ae01046 100644
+index 65fe21586..5bf8709c8 100644
 --- a/src/app/pages/client/ClientNonUIFeatures.tsx
 +++ b/src/app/pages/client/ClientNonUIFeatures.tsx
-@@ -27,6 +27,73 @@ import { useSelectedRoom } from '../../hooks/router/useSelectedRoom';
- import { useBackgroundBackfill } from '../../hooks/useBackgroundBackfill';
+@@ -26,6 +26,73 @@ import { getMxIdLocalPart, mxcUrlToHttp } from '../../utils/matrix';
+ import { useSelectedRoom } from '../../hooks/router/useSelectedRoom';
  import { useInboxNotificationsSelected } from '../../hooks/router/useInbox';
  import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
 +import { SyncState } from 'matrix-js-sdk';
@@ -76,7 +76,7 @@ index a0129caac..64ae01046 100644
  
  function SystemEmojiFeature() {
    const [emojiFont] = useSetting(settingsAtom, 'emojiFont');
-@@ -314,6 +381,7 @@ function BackgroundBackfillFeature() {
+@@ -308,6 +375,7 @@ type ClientNonUIFeaturesProps = {
  export function ClientNonUIFeatures({ children }: ClientNonUIFeaturesProps) {
    return (
      <>

@@ -12,8 +12,7 @@ stack at `github.com/LaPingvino/wally` (branch `main`).
 - `threads.patch` — independent (applies to vanilla cinny)
 - `issue-widget.patch` — independent (applies to vanilla cinny)
 - `themes.patch` — independent (applies to vanilla cinny)
-- `markdown-parser.patch` — independent (applies to vanilla cinny)
-- `multi-account.patch` — requires: emoji-font, pronouns, threads, issue-widget, themes, markdown-parser, accessibility, issue-tracker
+- `multi-account.patch` — requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility, issue-tracker
 
 ## Partial patches
 
@@ -23,14 +22,14 @@ patch. The `.patch` ships the cleanly-applicable subset; the
 matching `.skipped` file lists the commits that were dropped, so
 you can apply those manually from the per-family branch.
 
-- `accessibility.patch` — partial (24/61 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, markdown-parser; see `accessibility.skipped`
-- `issue-tracker.patch` — partial (1/2 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, markdown-parser, accessibility; see `issue-tracker.skipped`
-- `idb-retry.patch` — partial (5/19 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, markdown-parser, accessibility, issue-tracker, multi-account; see `idb-retry.skipped`
-- `ux-fixes.patch` — partial (64/143 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, markdown-parser, accessibility, issue-tracker, multi-account, idb-retry; see `ux-fixes.skipped`
-- `navigate-unread.patch` — partial (1/11 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, markdown-parser, accessibility, issue-tracker, multi-account, idb-retry, ux-fixes; see `navigate-unread.skipped`
-- `bridged-chat.patch` — partial (3/4 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, markdown-parser, accessibility, issue-tracker, multi-account, idb-retry, ux-fixes, navigate-unread; see `bridged-chat.skipped`
-- `invite-resilience.patch` — partial (1/6 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, markdown-parser, accessibility, issue-tracker, multi-account, idb-retry, ux-fixes, navigate-unread, bridged-chat; see `invite-resilience.skipped`
-- `branding.patch` — partial (11/18 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, markdown-parser, accessibility, issue-tracker, multi-account, idb-retry, ux-fixes, navigate-unread, bridged-chat, invite-resilience; see `branding.skipped`
+- `accessibility.patch` — partial (24/61 commits); requires: emoji-font, pronouns, threads, issue-widget, themes; see `accessibility.skipped`
+- `issue-tracker.patch` — partial (1/2 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility; see `issue-tracker.skipped`
+- `idb-retry.patch` — partial (5/19 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility, issue-tracker, multi-account; see `idb-retry.skipped`
+- `ux-fixes.patch` — partial (59/143 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility, issue-tracker, multi-account, idb-retry; see `ux-fixes.skipped`
+- `navigate-unread.patch` — partial (1/11 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility, issue-tracker, multi-account, idb-retry, ux-fixes; see `navigate-unread.skipped`
+- `bridged-chat.patch` — partial (3/4 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility, issue-tracker, multi-account, idb-retry, ux-fixes, navigate-unread; see `bridged-chat.skipped`
+- `invite-resilience.patch` — partial (1/6 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility, issue-tracker, multi-account, idb-retry, ux-fixes, navigate-unread, bridged-chat; see `invite-resilience.skipped`
+- `branding.patch` — partial (11/18 commits); requires: emoji-font, pronouns, threads, issue-widget, themes, accessibility, issue-tracker, multi-account, idb-retry, ux-fixes, navigate-unread, bridged-chat, invite-resilience; see `branding.skipped`
 
 ## Entirely coupled (no patch — fetch the branch instead)
 
@@ -39,6 +38,7 @@ set; fetch the per-family branch on GitHub:
 
 - `widgets-support` — `git fetch github widgets-support`
 - `per-msg-profiles` — `git fetch github per-msg-profiles`
+- `markdown-parser` — `git fetch github markdown-parser`
 - `settings-sync` — `git fetch github settings-sync`
 
-_Generated 2026-11-08T15:03:18Z_
+_Generated 2026-12-07T21:07:57Z_
