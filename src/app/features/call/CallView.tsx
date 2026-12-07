@@ -227,7 +227,6 @@ export function CallView({ room }: { room: Room }) {
   const wallyConference = useWallyConference(room);
   const [guestLinkCopied, setGuestLinkCopied] = useState(false);
   const [breakoutAnchor, setBreakoutAnchor] = useState<RectCords | undefined>();
-  const [activeBreakoutId, setActiveBreakoutId] = useState<string | null>(null);
   const [gridLayout, setGridLayout] = useState<GridLayout>('equal');
   const [pinnedSid, setPinnedSid] = useState<string | null>(null);
   const [showPip, setShowPip] = useState(false);
@@ -236,8 +235,11 @@ export function CallView({ room }: { room: Room }) {
 
   const {
     activeCallRoomId,
+    activeBreakoutId,
+    setActiveBreakoutId,
     lkConnected,
     isCallViewOpen,
+    setCallViewOpen,
     setActiveCallRoomId,
     setLkCredentials,
     hangUp,
@@ -253,14 +255,17 @@ export function CallView({ room }: { room: Room }) {
   const handleJoinBreakout = useCallback((lkUrl: string, lkToken: string, breakoutId: string) => {
     setLkCredentials(lkUrl, lkToken);
     setActiveBreakoutId(breakoutId);
-  }, [setLkCredentials]);
+  }, [setLkCredentials, setActiveBreakoutId]);
 
   const handleReturnToMain = useCallback(() => {
     setActiveBreakoutId(null);
     setActiveCallRoomId(room.roomId, room.isCallRoom());
+    // Keep the call view visible even in text rooms (setActiveCallRoomId defaults
+    // isCallViewOpen to room.isCallRoom(), which would collapse a text-room call).
+    setCallViewOpen(true);
     // Skip pre-join — we're already in a call
     confirmJoin();
-  }, [setActiveCallRoomId, confirmJoin, room]);
+  }, [setActiveBreakoutId, setActiveCallRoomId, setCallViewOpen, confirmJoin, room]);
 
   const isActiveCallRoom = activeCallRoomId === room.roomId;
   const callIsCurrentAndReady = isActiveCallRoom && lkConnected;

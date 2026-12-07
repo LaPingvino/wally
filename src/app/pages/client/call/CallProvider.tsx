@@ -21,6 +21,8 @@ interface CallContextState {
   setActiveCallRoomId: (roomId: string | null, isVoiceRoom?: boolean) => void;
   viewedCallRoomId: string | null;
   setViewedCallRoomId: (roomId: string | null) => void;
+  activeBreakoutId: string | null;
+  setActiveBreakoutId: (breakoutId: string | null) => void;
 
   // LiveKit connection
   lkUrl: string;
@@ -45,10 +47,15 @@ interface CallContextState {
   setVideoEnabled: (enabled: boolean) => void;
   toggleAudio: () => Promise<void>;
   toggleVideo: () => Promise<void>;
+  registerLiveMediaControls: (controls: {
+    toggleMicrophone: () => Promise<void>;
+    toggleCamera: () => Promise<void>;
+  } | null) => void;
 
   // UI state
   isChatOpen: boolean;
   isCallViewOpen: boolean;
+  setCallViewOpen: (open: boolean) => void;
   toggleChat: () => Promise<void>;
   toggleCallView: () => void;
 
@@ -108,6 +115,11 @@ export function CallProvider({ children }: CallProviderProps) {
 
   const [activeCallRoomId, setActiveCallRoomIdState] = useState<string | null>(restored.current?.roomId ?? null);
   const [viewedCallRoomId, setViewedCallRoomIdState] = useState<string | null>(null);
+  const [activeBreakoutId, setActiveBreakoutIdState] = useState<string | null>(null);
+  const liveMediaControlsRef = useRef<{
+    toggleMicrophone: () => Promise<void>;
+    toggleCamera: () => Promise<void>;
+  } | null>(null);
 
   // LiveKit connection state
   const [lkUrl, setLkUrl] = useState<string>('');
@@ -146,6 +158,7 @@ export function CallProvider({ children }: CallProviderProps) {
 
   const setActiveCallRoomId = useCallback((roomId: string | null, isVoiceRoom = false) => {
     setActiveCallRoomIdState(roomId);
+    setActiveBreakoutIdState(null);
     // A new call session: drop the previous call's (or breakout's) LiveKit credentials so we never
     // sit in the old room's media while the UI shows this one.
     setCallSession((n) => n + 1);
@@ -188,6 +201,7 @@ export function CallProvider({ children }: CallProviderProps) {
   const hangUp = useCallback(() => {
     callDebug('state', 'hangUp');
     setActiveCallRoomIdState(null);
+    setActiveBreakoutIdState(null);
     setCallSession((n) => n + 1);
     setLkUrl('');
     setLkToken('');
@@ -253,13 +267,28 @@ export function CallProvider({ children }: CallProviderProps) {
     }
   }, [lkConnected, mx]);
 
+  const registerLiveMediaControls = useCallback(
+    (controls: { toggleMicrophone: () => Promise<void>; toggleCamera: () => Promise<void> } | null) => {
+      liveMediaControlsRef.current = controls;
+    },
+    []
+  );
+
   const toggleAudio = useCallback(async () => {
+    if (liveMediaControlsRef.current) {
+      await liveMediaControlsRef.current.toggleMicrophone();
+      return;
+    }
     const newState = !isAudioEnabled;
     setIsAudioEnabledState(newState);
     callDebug('media', 'toggleAudio', { newState });
   }, [isAudioEnabled]);
 
   const toggleVideo = useCallback(async () => {
+    if (liveMediaControlsRef.current) {
+      await liveMediaControlsRef.current.toggleCamera();
+      return;
+    }
     const newState = !isVideoEnabled;
     setIsVideoEnabledState(newState);
     callDebug('media', 'toggleVideo', { newState });
@@ -278,6 +307,10 @@ export function CallProvider({ children }: CallProviderProps) {
     setIsVideoEnabledState(enabled);
   }, []);
 
+  const setCallViewOpen = useCallback((open: boolean) => {
+    setIsCallViewOpenState(open);
+  }, []);
+
   const toggleCallView = useCallback(() => {
     setIsCallViewOpenState((prev) => !prev);
   }, []);
@@ -288,6 +321,8 @@ export function CallProvider({ children }: CallProviderProps) {
       setActiveCallRoomId,
       viewedCallRoomId,
       setViewedCallRoomId,
+      activeBreakoutId,
+      setActiveBreakoutId: setActiveBreakoutIdState,
       lkUrl,
       lkToken,
       lkConnected,
@@ -301,8 +336,10 @@ export function CallProvider({ children }: CallProviderProps) {
       setVideoEnabled,
       toggleAudio,
       toggleVideo,
+      registerLiveMediaControls,
       isChatOpen,
       isCallViewOpen,
+      setCallViewOpen,
       toggleChat,
       toggleCallView,
       pendingJoin,
@@ -314,6 +351,7 @@ export function CallProvider({ children }: CallProviderProps) {
       setActiveCallRoomId,
       viewedCallRoomId,
       setViewedCallRoomId,
+      activeBreakoutId,
       lkUrl,
       lkToken,
       lkConnected,
@@ -327,8 +365,10 @@ export function CallProvider({ children }: CallProviderProps) {
       setVideoEnabled,
       toggleAudio,
       toggleVideo,
+      registerLiveMediaControls,
       isChatOpen,
       isCallViewOpen,
+      setCallViewOpen,
       toggleChat,
       toggleCallView,
       pendingJoin,

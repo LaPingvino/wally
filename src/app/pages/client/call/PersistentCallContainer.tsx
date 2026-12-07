@@ -96,6 +96,7 @@ interface PersistentCallContainerProps {
 export function PersistentCallContainer({ children }: PersistentCallContainerProps) {
   const {
     activeCallRoomId,
+    activeBreakoutId,
     pendingJoin,
     joinConfirmedRef,
     setLkCredentials,
@@ -106,6 +107,7 @@ export function PersistentCallContainer({ children }: PersistentCallContainerPro
     hangUp,
     isAudioEnabled,
     isVideoEnabled,
+    registerLiveMediaControls,
   } = useCallState();
   const mx = useMatrixClient();
   const autoDiscoveryInfo = useAutoDiscoveryInfo();
@@ -185,8 +187,8 @@ export function PersistentCallContainer({ children }: PersistentCallContainerPro
     }
   }, [shouldConnect, activeCallRoomId]);
 
-  // ── E2EE key provider (persists across reconnects) ──
-  const [keyProvider] = useState(() => new MatrixKeyProvider());
+  // ── E2EE key provider (fresh per call session so prior call keys never replay on SignalConnected) ──
+  const keyProvider = useMemo(() => new MatrixKeyProvider(), [activeCallRoomId, callSession]);
 
   const callE2EE = activeCallRoomId ? !!mx.getRoom(activeCallRoomId)?.hasEncryptionStateEvent() : false;
 
@@ -207,7 +209,8 @@ export function PersistentCallContainer({ children }: PersistentCallContainerPro
     }, [hangUp]),
   });
 
-  // Sync LK connected state to CallProvider
+  // Sync LK connected state & live media toggle callbacks to CallProvider
+  // (so GlobalKeyboardShortcuts Mod+Shift+M / Mod+Shift+V toggle real LiveKit tracks).
   const prevConnected = useRef(false);
   useEffect(() => {
     const isConnected = lkRoom.connectionState === ConnectionState.Connected;
@@ -215,7 +218,13 @@ export function PersistentCallContainer({ children }: PersistentCallContainerPro
       prevConnected.current = isConnected;
       setLkConnected(isConnected);
     }
-  }, [lkRoom.connectionState, setLkConnected]);
+    registerLiveMediaControls(
+      isConnected
+        ? { toggleMicrophone: lkRoom.toggleMicrophone, toggleCamera: lkRoom.toggleCamera }
+        : null
+    );
+    return () => registerLiveMediaControls(null);
+  }, [lkRoom.connectionState, lkRoom.toggleMicrophone, lkRoom.toggleCamera, setLkConnected, registerLiveMediaControls]);
 
   // ── Probe delayed event support once per client ──
   const delayedEventsCheckedRef = useRef(false);
@@ -346,10 +355,11 @@ export function PersistentCallContainer({ children }: PersistentCallContainerPro
   }, [lkRoom.connectionState, activeCallRoomId, mx]);
 
   // ── Other members' SFUs (multi-SFU): subscribe-only connections ──
+  // Disabled while inside a breakout room so main-room audio/video never bleeds in.
   const remoteSfus = useRemoteSfus({
     mx,
     roomId: activeCallRoomId,
-    enabled: shouldConnect,
+    enabled: shouldConnect && !activeBreakoutId,
     ownServiceUrl,
     keyProvider: callE2EE ? keyProvider : undefined,
   });

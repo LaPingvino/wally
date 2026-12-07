@@ -14,18 +14,25 @@ import {
 import type { BaseKeyProvider } from 'livekit-client';
 import { callDebug } from '../features/call/callDebug';
 
-function createRoom(e2eeKeyProvider?: BaseKeyProvider): Room {
+interface RoomHandle {
+  room: Room;
+  worker: Worker | null;
+}
+
+function createRoomHandle(e2eeKeyProvider?: BaseKeyProvider): RoomHandle {
   const opts: ConstructorParameters<typeof Room>[0] = { adaptiveStream: true, dynacast: true };
+  let worker: Worker | null = null;
   if (e2eeKeyProvider) {
+    worker = new Worker(new URL('livekit-client/e2ee-worker', import.meta.url), { type: 'module' });
     opts.e2ee = {
       keyProvider: e2eeKeyProvider,
-      worker: new Worker(new URL('livekit-client/e2ee-worker', import.meta.url), { type: 'module' }),
+      worker,
     };
     callDebug('sfu', 'Room created WITH E2EE key provider');
   } else {
     callDebug('sfu', 'Room created WITHOUT E2EE (no key provider)');
   }
-  return new Room(opts);
+  return { room: new Room(opts), worker };
 }
 
 export interface LiveKitRoomState {
@@ -70,17 +77,29 @@ export function useLiveKitRoom({ url, token, connect, onDisconnected, initialAud
   // be missing for the entire Room lifetime.
   const e2eeKeyProviderRef = useRef(e2eeKeyProvider);
   e2eeKeyProviderRef.current = e2eeKeyProvider;
-  const [room, setRoom] = useState(() => createRoom(e2eeKeyProvider));
-  // Recreate room if E2EE availability changed (undefined → provider or vice versa)
-  const prevHadE2EE = useRef(!!e2eeKeyProvider);
+  const [handle, setHandle] = useState<RoomHandle>(() => createRoomHandle(e2eeKeyProvider));
+  const room = handle.room;
+  // Recreate room whenever E2EE keyProvider changes (toggle OR fresh session provider),
+  // terminating the previous E2EE Worker so threads don't leak across calls.
+  const prevKeyProvider = useRef<BaseKeyProvider | undefined>(e2eeKeyProvider);
   useEffect(() => {
-    const hasE2EE = !!e2eeKeyProvider;
-    if (hasE2EE !== prevHadE2EE.current) {
-      prevHadE2EE.current = hasE2EE;
-      callDebug('sfu', `E2EE availability changed (${hasE2EE}), recreating Room`);
-      setRoom(createRoom(e2eeKeyProvider));
+    if (e2eeKeyProvider !== prevKeyProvider.current) {
+      prevKeyProvider.current = e2eeKeyProvider;
+      callDebug('sfu', `E2EE key provider changed (${!!e2eeKeyProvider}), recreating Room`);
+      setHandle((prev) => {
+        try { void prev.room.disconnect(); } catch { /* ignore */ }
+        try { prev.worker?.terminate(); } catch { /* ignore */ }
+        return createRoomHandle(e2eeKeyProvider);
+      });
     }
   }, [e2eeKeyProvider]);
+
+  const latestHandleRef = useRef(handle);
+  latestHandleRef.current = handle;
+  useEffect(() => () => {
+    try { void latestHandleRef.current.room.disconnect(); } catch { /* ignore */ }
+    try { latestHandleRef.current.worker?.terminate(); } catch { /* ignore */ }
+  }, []);
   const [connectionState, setConnectionState] = useState<ConnectionState>(ConnectionState.Disconnected);
   const [remoteParticipants, setRemoteParticipants] = useState<RemoteParticipant[]>([]);
   const [localParticipant, setLocalParticipant] = useState<LocalParticipant | null>(null);
@@ -214,6 +233,7 @@ export function useLiveKitRoom({ url, token, connect, onDisconnected, initialAud
             callDebug('error', 'Failed to enable microphone', e);
           }
         }
+        if (cancelled) return;
         if (initialVideo) {
           try {
             await room.localParticipant.setCameraEnabled(true);

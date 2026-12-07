@@ -268,7 +268,7 @@ export function LiveKitVideoGrid({
 
   // Source dimensions per participant — wired for the packer introduced in the
   // next commit. Not yet consumed for rendering decisions.
-  const participantDims = useParticipantDimensions(lkRoom ?? null);
+  const participantDims = useParticipantDimensions(lkRoom ?? null, extraRooms);
 
   // Active speaker tracking
   const [activeSpeakerSid, setActiveSpeakerSid] = useState<string | null>(null);

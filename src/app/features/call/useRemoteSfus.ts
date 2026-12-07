@@ -234,7 +234,10 @@ export function useRemoteSfus(opts: {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [, setVersion] = useState(0);
   const poolRef = useRef<RemoteSfuPool | null>(null);
-  if (!poolRef.current) {
+  const poolMxRef = useRef<MatrixClient | null>(null);
+  if (!poolRef.current || poolMxRef.current !== mx) {
+    poolRef.current?.close();
+    poolMxRef.current = mx;
     poolRef.current = new RemoteSfuPool(mx, () => {
       setConnections(poolRef.current?.connections ?? []);
       setVersion((v) => v + 1);
