@@ -66,7 +66,11 @@ export const currentViewRoomsAtom = atom<{ bucket: string; rooms: string[] } | n
  * usePendingBucketJump(bucket, sortedRoomIds) which watches this atom
  * and, on a match, navigates to first or last room and clears it.
  */
-export const pendingBucketJumpAtom = atom<{ bucket: string; edge: 'first' | 'last' } | null>(null);
+export const pendingBucketJumpAtom = atom<{
+  bucket: string;
+  edge: 'first' | 'last';
+  mode: 'unread' | 'mention';
+} | null>(null);
 
 /** Flat ordered space IDs as the sidebar shows them (folders opened in place). */
 function flattenSidebar(items: ReturnType<typeof useSidebarItems>[0]): string[] {
@@ -261,31 +265,35 @@ export function useNavigateUnread() {
     roomSortOrder,
   ]);
 
-  /** Does this bucket contain at least one unread room? */
-  const bucketHasUnread = useCallback(
-    (bucket: string): boolean => {
+  /** Does this bucket contain at least one room matching predicate? */
+  const bucketMatches = useCallback(
+    (bucket: string, predicate: (id: string) => boolean): boolean => {
       const ids = allRoomsByBucket.get(bucket);
       if (!ids) return false;
-      for (const id of ids) if (roomToUnread.has(id)) return true;
+      for (const id of ids) if (predicate(id)) return true;
       return false;
     },
-    [allRoomsByBucket, roomToUnread]
+    [allRoomsByBucket]
   );
 
   const setPendingBucketJump = useAtom(pendingBucketJumpAtom)[1];
 
   /**
    * Step within current view first. If exhausted, find next/prev bucket
-   * with unreads, navigate to its URL, and store a pending-jump request
+   * with matching rooms, navigate to its URL, and store a pending-jump request
    * so the destination view (once mounted with its sorted room list)
-   * picks first/last room. Returns:
+   * picks first/last matching room. Returns:
    *   - a roomId to navigate to within the current view (caller routes)
    *   - or null when we've delegated to a cross-bucket jump (caller
    *     should not navigate further; we already did)
    *   - or undefined if we have nothing to do.
    */
   const stepUnread = useCallback(
-    (direction: 1 | -1, predicate: (id: string) => boolean): string | null | undefined => {
+    (
+      direction: 1 | -1,
+      predicate: (id: string) => boolean,
+      mode: 'unread' | 'mention'
+    ): string | null | undefined => {
       // 1) Walk current view in display order from the selected room.
       const idx = selectedRoomId ? currentViewRooms.indexOf(selectedRoomId) : -1;
       if (direction === 1) {
@@ -299,7 +307,7 @@ export function useNavigateUnread() {
         }
       }
 
-      // 2) No more in current view. Find next/prev bucket WITH unreads.
+      // 2) No more in current view. Find next/prev bucket WITH matching rooms.
       // If our bucket isn't in the sidebar (rare — viewing a space not
       // added to the sidebar), pretend we're at position -1 so going
       // forward starts at index 0 and going backward wraps to the end.
@@ -311,12 +319,12 @@ export function useNavigateUnread() {
           const i = (bIdx + direction * step + total * 2) % total;
           const bucket = sidebarBuckets[i];
           if (bucket === currentBucket) continue;
-          if (!bucketHasUnread(bucket)) continue;
+          if (!bucketMatches(bucket, predicate)) continue;
 
           // Navigate to the bucket's URL; the destination view will land
-          // on first/last room once its sorted list is ready.
+          // on first/last matching room once its sorted list is ready.
           const edge: 'first' | 'last' = direction === 1 ? 'first' : 'last';
-          setPendingBucketJump({ bucket, edge });
+          setPendingBucketJump({ bucket, edge, mode });
           if (bucket === HOME_BUCKET) {
             navigate(getHomePath());
           } else if (bucket === DIRECT_BUCKET) {
@@ -329,7 +337,7 @@ export function useNavigateUnread() {
         }
       }
 
-      // 3) Last resort — no other bucket has unreads. Wrap within current
+      // 3) Last resort — no other bucket matches. Wrap within current
       //    view from the other end.
       if (direction === 1) {
         for (let i = 0; i < currentViewRooms.length; i += 1) {
@@ -347,7 +355,7 @@ export function useNavigateUnread() {
       currentViewRooms,
       sidebarBuckets,
       currentBucket,
-      bucketHasUnread,
+      bucketMatches,
       setPendingBucketJump,
       navigate,
       mx,
@@ -380,8 +388,8 @@ export function useNavigateUnread() {
   );
 
   const goPrev = useCallback(
-    (predicate: (id: string) => boolean) => {
-      const target = stepUnread(-1, predicate);
+    (predicate: (id: string) => boolean, mode: 'unread' | 'mention') => {
+      const target = stepUnread(-1, predicate, mode);
       // null = cross-bucket jump already navigated; nothing more to do.
       if (target === null) return;
       if (!target) return;
@@ -391,8 +399,8 @@ export function useNavigateUnread() {
     [stepUnread, setBottomBarDismissed, navigateToRoom]
   );
   const goNext = useCallback(
-    (predicate: (id: string) => boolean) => {
-      const target = stepUnread(1, predicate);
+    (predicate: (id: string) => boolean, mode: 'unread' | 'mention') => {
+      const target = stepUnread(1, predicate, mode);
       if (target === null) return;
       if (!target) return;
       setBottomBarDismissed(false);
@@ -410,10 +418,10 @@ export function useNavigateUnread() {
     [roomToUnread]
   );
 
-  const navigateNext = useCallback(() => goNext(isUnread), [goNext, isUnread]);
-  const navigatePrev = useCallback(() => goPrev(isUnread), [goPrev, isUnread]);
-  const navigateNextMention = useCallback(() => goNext(isMention), [goNext, isMention]);
-  const navigatePrevMention = useCallback(() => goPrev(isMention), [goPrev, isMention]);
+  const navigateNext = useCallback(() => goNext(isUnread, 'unread'), [goNext, isUnread]);
+  const navigatePrev = useCallback(() => goPrev(isUnread, 'unread'), [goPrev, isUnread]);
+  const navigateNextMention = useCallback(() => goNext(isMention, 'mention'), [goNext, isMention]);
+  const navigatePrevMention = useCallback(() => goPrev(isMention, 'mention'), [goPrev, isMention]);
 
   const navigateFirst = useCallback(() => {
     // First overall unread: scan sidebar buckets in order.
@@ -475,6 +483,7 @@ export function usePendingBucketJump(
   navigateRoom: (roomId: string) => void
 ): void {
   const [pending, setPending] = useAtom(pendingBucketJumpAtom);
+  const roomToUnread = useAtomValue(roomToUnreadAtom);
   // Guard against firing twice for the same pending tuple — e.g. if
   // sortedRoomIds or navigateRoom identity churns between when we
   // schedule navigation and when React commits the cleared pending state.
@@ -486,14 +495,28 @@ export function usePendingBucketJump(
     }
     if (pending.bucket !== bucket) return;
     if (sortedRoomIds.length === 0) return;
-    const key = `${pending.bucket}|${pending.edge}`;
+    const key = `${pending.bucket}|${pending.edge}|${pending.mode}`;
     if (handledRef.current === key) return;
     handledRef.current = key;
-    const target =
-      pending.edge === 'first' ? sortedRoomIds[0] : sortedRoomIds[sortedRoomIds.length - 1];
+    const matches = (id: string) =>
+      pending.mode === 'mention'
+        ? (roomToUnread.get(id)?.highlight ?? 0) > 0
+        : (roomToUnread.get(id)?.total ?? 0) > 0;
+    let target: string | undefined;
+    if (pending.edge === 'first') {
+      target = sortedRoomIds.find(matches) ?? sortedRoomIds[0];
+    } else {
+      for (let i = sortedRoomIds.length - 1; i >= 0; i -= 1) {
+        if (matches(sortedRoomIds[i])) {
+          target = sortedRoomIds[i];
+          break;
+        }
+      }
+      target = target ?? sortedRoomIds[sortedRoomIds.length - 1];
+    }
     setPending(null);
     navigateRoom(target);
-  }, [pending, bucket, sortedRoomIds, navigateRoom, setPending]);
+  }, [pending, bucket, sortedRoomIds, roomToUnread, navigateRoom, setPending]);
 }
 
 /** Sentinel bucket IDs exported so page components can pass them in. */
