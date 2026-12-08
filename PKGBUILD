@@ -10,7 +10,7 @@ _pkgname=cinny-web
 # can then be removed — wally-web-git provides cinny-web-git). _pkgname stays
 # cinny-web only as the upstream source-clone subdir name (no install-path role).
 pkgname="wally-web-git"
-pkgver=r2064.56e2adfa
+pkgver=r2069.b2b8ef85
 pkgrel=1
 pkgdesc="Yet another matrix client — web version (with Element Call, accessibility, issue tracker, and other patches)"
 arch=('any')

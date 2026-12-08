@@ -1,1 +1,2 @@
 ea482dcf  issue-tracker: saves merge with others' edits instead of putting them back; widget saves show failures
+6b5f07b0  issue-tracker: fix IssueBoard/Widget/PersonaPicker/ThreadsDrawer async merge and room-switch races
