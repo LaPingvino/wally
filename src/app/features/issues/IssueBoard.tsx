@@ -614,20 +614,28 @@ function IssueDiscussion({
         'eu.kiefte.issue_id': issueId,
       }) as { event_id: string };
       const threadRootId = response.event_id;
-      const newThreads = [...threads, threadRootId];
-      setThreads(newThreads);
-      onThreadAdded(threadRootId);
-      setOpenThreadId(threadRootId);
-      // Persist the thread link on the state event
+      // Merge against the LIVE room state's threads array so a concurrent thread
+      // added by another member while our message was sending is never lost.
       const currentStateEvent = room
         .getLiveTimeline()
         .getState(EventTimeline.FORWARDS)
         ?.getStateEvents('eu.kiefte.issue', issueId) as MatrixEvent | null | undefined;
       const currentContent = (currentStateEvent?.getContent() as IssueContent | undefined) ?? {};
-      await mx.sendStateEvent(room.roomId, 'eu.kiefte.issue' as any, { ...currentContent, threads: newThreads }, issueId);
+      const liveThreads = Array.isArray(currentContent.threads) ? (currentContent.threads as string[]) : threads;
+      const mergedThreads = liveThreads.includes(threadRootId)
+        ? liveThreads
+        : [...liveThreads, threadRootId];
+      setThreads(mergedThreads);
+      onThreadAdded(threadRootId);
+      setOpenThreadId(threadRootId);
+      try {
+        await mx.sendStateEvent(room.roomId, 'eu.kiefte.issue' as any, { ...currentContent, threads: mergedThreads }, issueId);
+      } catch {
+        // Thread root message sent but state link failed — revert only our threadRootId.
+        setThreads((prev) => prev.filter((id) => id !== threadRootId));
+      }
     } catch {
-      // Thread root message already sent but link failed — revert optimistic update
-      setThreads((prev) => prev.slice(0, -1));
+      // Sending the root message itself failed; nothing was added to threads.
     } finally {
       setStarting(false);
     }
@@ -1459,10 +1467,13 @@ export function IssueBoard({ room }: IssueBoardProps) {
 
   const [tick, setTick] = useState(0);
   useEffect(() => {
-    const refresh = () => setTick((t) => t + 1);
+    const refresh = (ev: MatrixEvent) => {
+      if (ev?.getRoomId?.() && ev.getRoomId() !== room.roomId) return;
+      setTick((t) => t + 1);
+    };
     mx.on('RoomState.events' as any, refresh);
     return () => { mx.off('RoomState.events' as any, refresh); };
-  }, [mx]);
+  }, [mx, room.roomId]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const schema = useMemo(() => getIssueSchema(room), [room, tick]);
@@ -1655,11 +1666,17 @@ export function IssueBoard({ room }: IssueBoardProps) {
 
     if (sourceColumn !== targetColumn) {
       const newVal = targetColumn === '__uncategorized__' ? undefined : targetColumn;
+      // Merge against the live room state so concurrent edits to other fields survive.
+      const liveContent = (room
+        .getLiveTimeline()
+        .getState(EventTimeline.FORWARDS)
+        ?.getStateEvents('eu.kiefte.issue', issueId)
+        ?.getContent() as IssueContent | undefined) ?? entry.content;
       await mx.sendStateEvent(room.roomId, 'eu.kiefte.issue' as any,
-        { ...entry.content, [kanbanFieldKey]: newVal }, issueId);
+        { ...liveContent, [kanbanFieldKey]: newVal }, issueId);
     }
     await mx.sendStateEvent(room.roomId, 'eu.kiefte.issues.order' as any, newOrder, kanbanFieldKey);
-  }, [canWriteIssues, issues, mx, room.roomId, getKanbanOrder]);
+  }, [canWriteIssues, issues, mx, room, getKanbanOrder]);
 
   useKanbanMonitor(handleKanbanDrop, schema !== null && viewMode.type === 'kanban');
 

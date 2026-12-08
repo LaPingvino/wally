@@ -211,18 +211,24 @@ export function ThreadsDrawer({ room, onClose, width = 320, isFullWidth, onToggl
   // Fetch all historical threads on mount via SDK (works when server supports MSC3856).
   // Falls back to showing whatever the timeline scan or local sync state has.
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
     room.createThreadsTimelineSets()
       .then(() => room.fetchRoomThreads())
       .then(() => {
+        if (cancelled) return;
         setThreads(getThreads());
         setLoading(false);
       })
       .catch((err) => {
+        if (cancelled) return;
         console.warn('ThreadsDrawer: failed to fetch threads', err);
         setThreads(getThreads());
         setLoading(false);
       });
+    return () => {
+      cancelled = true;
+    };
   }, [room, getThreads]);
 
   // Keep list updated as new threads arrive or get replies

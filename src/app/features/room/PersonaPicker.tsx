@@ -149,13 +149,22 @@ function PersonaForm({
 
   /** Fetch an http(s) avatar URL and upload it; the mxc URI, or null (failed or superseded). */
   const convertHttp = async (url: string): Promise<string | null> => {
+    uploadSeq.current += 1;
+    const seq = uploadSeq.current;
+    setUploading(true);
     try {
       const resp = await fetch(url);
+      if (!resp.ok) return null;
       const blob = await resp.blob();
+      if (!blob.type.startsWith('image/')) return null;
+      if (seq !== uploadSeq.current) return null;
       const filename = url.split('/').pop()?.split('?')[0] ?? 'avatar';
-      return await upload(blob, filename);
+      const result = await mx.uploadContent(blob, { name: filename, type: blob.type });
+      return seq === uploadSeq.current ? result.content_uri ?? null : null;
     } catch {
       return null;
+    } finally {
+      if (seq === uploadSeq.current) setUploading(false);
     }
   };
 
@@ -318,8 +327,10 @@ export function PersonaPicker() {
         try {
           // eslint-disable-next-line no-await-in-loop
           const resp = await fetch(httpUrl);
+          if (!resp.ok) continue;
           // eslint-disable-next-line no-await-in-loop
           const blob = await resp.blob();
+          if (!blob.type.startsWith('image/')) continue;
           const filename = httpUrl.split('/').pop()?.split('?')[0] ?? 'avatar';
           // eslint-disable-next-line no-await-in-loop
           const result = await mx.uploadContent(blob, { name: filename, type: blob.type });
@@ -367,27 +378,27 @@ export function PersonaPicker() {
   };
 
   const handleSaveNew = (p: Persona) => {
-    if (!savedPersonas.some((s) => s.displayname === p.displayname)) {
-      setSavedPersonas([...savedPersonas, p]);
-    }
+    setSavedPersonas((prev) =>
+      prev.some((s) => s.displayname === p.displayname) ? prev : [...prev, p]
+    );
     setActivePersona(p);
     setAddMode(false);
     closeMenu();
   };
 
   const handleSaveEdit = (idx: number, p: Persona) => {
-    const updated = savedPersonas.map((s, i) => (i === idx ? p : s));
-    setSavedPersonas(updated);
-    if (activePersona?.displayname === savedPersonas[idx].displayname) {
+    const prevName = savedPersonas[idx]?.displayname;
+    setSavedPersonas((prev) => prev.map((s, i) => (i === idx ? p : s)));
+    if (prevName && activePersona?.displayname === prevName) {
       setActivePersona(p);
     }
     setEditIdx(null);
   };
 
   const deletePersona = (idx: number) => {
-    const p = savedPersonas[idx];
-    setSavedPersonas(savedPersonas.filter((_, i) => i !== idx));
-    if (activePersona?.displayname === p.displayname) setActivePersona(null);
+    const prevName = savedPersonas[idx]?.displayname;
+    setSavedPersonas((prev) => prev.filter((_, i) => i !== idx));
+    if (prevName && activePersona?.displayname === prevName) setActivePersona(null);
   };
 
   const handleExport = () => {
@@ -417,7 +428,9 @@ export function PersonaPicker() {
             if (!p.avatar_url.startsWith('http://') && !p.avatar_url.startsWith('https://')) return p;
             try {
               const resp = await fetch(p.avatar_url);
+              if (!resp.ok) return { ...p, avatar_url: undefined };
               const blob = await resp.blob();
+              if (!blob.type.startsWith('image/')) return { ...p, avatar_url: undefined };
               const filename = p.avatar_url.split('/').pop()?.split('?')[0] ?? 'avatar';
               const result = await mx.uploadContent(blob, { name: filename, type: blob.type });
               return { ...p, avatar_url: result.content_uri ?? p.avatar_url, avatar_http: p.avatar_url };

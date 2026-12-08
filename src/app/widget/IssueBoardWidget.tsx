@@ -1153,14 +1153,21 @@ export function IssueBoardWidget({ widgetApi }: Props) {
       confirmIssueMerge(schema, conflicts, theirs, merged);
       content = merged as IssueContent;
     }
-    await widgetApi.sendStateEvent('eu.kiefte.issue', stateKey, content);
+    const sent = await widgetApi.sendStateEvent('eu.kiefte.issue', stateKey, content) as { event_id?: string } | undefined;
     setIssues(prev => {
       const existing = prev.find(i => i.stateKey === stateKey);
       const rest = prev.filter(i => i.stateKey !== stateKey);
       // Preserve the original creator on edit; a brand-new issue's creator is us.
       return [
         ...rest,
-        { stateKey, eventId: '', content, sender: userId, creatorId: existing?.creatorId ?? userId, ts: Date.now() },
+        {
+          stateKey,
+          eventId: sent?.event_id || existing?.eventId || '',
+          content,
+          sender: userId,
+          creatorId: existing?.creatorId ?? userId,
+          ts: Date.now(),
+        },
       ];
     });
     setEditing(null);
@@ -1173,9 +1180,9 @@ export function IssueBoardWidget({ widgetApi }: Props) {
   }, [widgetApi]);
 
   const doSaveSchema = useCallback(async (newSchema: IssueSchema) => {
+    await widgetApi.sendStateEvent('eu.kiefte.issues.schema', '', newSchema);
     setSchema(newSchema);
     setEditingSchema(false);
-    await widgetApi.sendStateEvent('eu.kiefte.issues.schema', '', newSchema);
   }, [widgetApi]);
 
   const doComment = useCallback(async (issueKey: string, text: string) => {
@@ -1188,21 +1195,32 @@ export function IssueBoardWidget({ widgetApi }: Props) {
     if (mentioned.length > 0) {
       content['m.mentions'] = { user_ids: mentioned };
     }
+    const tempId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     // Optimistic local update so the comment appears immediately
     const tempEvent: IRoomEvent = {
-      event_id: `local-${Date.now()}`,
+      event_id: tempId,
       type: 'm.room.message',
       sender: userId,
       origin_server_ts: Date.now(),
       content: content as any,
-      // Required by IRoomEvent. This is an optimistic local echo (replaced by the
-      // real event on the next read); the widget has no room_id in scope and
-      // nothing reads these, so empty placeholders satisfy the shape.
       room_id: '',
       unsigned: {},
     };
     setComments(prev => [...prev, tempEvent]);
-    await (widgetApi as any).sendRoomEvent('m.room.message', content);
+    try {
+      const sent = await (widgetApi as any).sendRoomEvent('m.room.message', content) as { event_id?: string } | undefined;
+      if (sent?.event_id) {
+        const realId = sent.event_id;
+        setComments(prev => {
+          const alreadyEchoed = prev.some(e => e.event_id === realId);
+          if (alreadyEchoed) return prev.filter(e => e.event_id !== tempId);
+          return prev.map(e => (e.event_id === tempId ? { ...e, event_id: realId } : e));
+        });
+      }
+    } catch (err) {
+      setComments(prev => prev.filter(e => e.event_id !== tempId));
+      throw err;
+    }
   }, [widgetApi, userId]);
 
   const doReact = useCallback(async (issueKey: string, emoji: string) => {
