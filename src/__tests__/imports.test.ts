@@ -12,6 +12,7 @@
  */
 /// <reference types="node" />
 import { execSync } from 'child_process';
+import { existsSync } from 'fs';
 import { describe, it, expect } from 'vitest';
 import { resolve } from 'path';
 
@@ -21,11 +22,13 @@ const ROOT = resolve((import.meta as unknown as { dirname: string }).dirname, '.
 
 describe('TypeScript: no undefined JSX component names', () => {
   it('has no "Cannot find name" errors in any source file', { timeout: 180_000 }, () => {
+    const tsgoBin = resolve(ROOT, 'node_modules/.bin/tsgo');
+    const cmd = existsSync(tsgoBin) ? `"${tsgoBin}" --noEmit` : 'npx tsc --noEmit';
     let stdout = '';
     try {
-      execSync('npx tsc --noEmit', { cwd: ROOT, stdio: 'pipe' });
+      execSync(cmd, { cwd: ROOT, stdio: 'pipe' });
     } catch (e: any) {
-      stdout = e.stdout?.toString() ?? '';
+      stdout = `${e.stdout?.toString() ?? ''}\n${e.stderr?.toString() ?? ''}`;
     }
 
     const undefinedNameErrors = stdout
