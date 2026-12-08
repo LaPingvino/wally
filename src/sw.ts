@@ -68,12 +68,25 @@ async function requestSessionWithTimeout(
   if (!client) return undefined;
 
   const sessionPromise = requestSession(client);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
 
   const timeout = new Promise<undefined>((resolve) => {
-    setTimeout(() => resolve(undefined), timeoutMs);
+    timer = setTimeout(() => {
+      timedOut = true;
+      // Evict the stuck promise so subsequent media requests can ask the
+      // client again instead of stalling 3s forever on an unresolved entry.
+      if (clientToSessionPromise.get(clientId) === sessionPromise) {
+        clientToSessionPromise.delete(clientId);
+        clientToResolve.delete(clientId);
+      }
+      resolve(undefined);
+    }, timeoutMs);
   });
 
-  return Promise.race([sessionPromise, timeout]);
+  const result = await Promise.race([sessionPromise, timeout]);
+  if (!timedOut && timer !== undefined) clearTimeout(timer);
+  return result;
 }
 
 self.addEventListener('install', () => {

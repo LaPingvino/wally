@@ -98,14 +98,30 @@ export function scoreRoom(room: Room, ctx: SchedulerContext, target: number): nu
   return score;
 }
 
+const ERROR_COOLDOWN_MS = 60_000;
+const TIMELINE_THROTTLE_MS = 500;
+
 class BackfillScheduler {
   private inFlight = new Map<string, AbortController>();
+  private cooldownUntil = new Map<string, number>();
+  private stopped = false;
+  private lastCtx: SchedulerContext = { currentRoomId: undefined, threadsRoomId: null };
 
   constructor(private mx: MatrixClient) {}
 
   tick(ctx: SchedulerContext): void {
+    if (this.stopped) return;
+    this.lastCtx = ctx;
+    const now = Date.now();
     const scored: Score[] = this.mx
       .getRooms()
+      .filter((room) => {
+        if (room.getMyMembership() !== 'join') return false;
+        if (room.isSpaceRoom()) return false;
+        const until = this.cooldownUntil.get(room.roomId);
+        if (until && until > now) return false;
+        return true;
+      })
       .map((room) => {
         const target = targetFor(room, ctx);
         return { room, target, score: scoreRoom(room, ctx, target) };
@@ -142,44 +158,40 @@ class BackfillScheduler {
         chunkSize: 8,
       });
       if (!promise) {
-        // SDK predates the primitive (e.g. running against upstream
-        // matrix-js-sdk without our fork). Backfill simply doesn't happen,
-        // which is the same behaviour we had before — no regression.
         this.inFlight.delete(room.roomId);
         continue;
       }
       promise
+        .then(() => {
+          this.cooldownUntil.delete(room.roomId);
+        })
         .catch((err) => {
-          // Aborts are expected; anything else is worth logging.
           if (controller.signal.aborted) return;
+          // Back off a failing room so it doesn't monopolize a backfill slot.
+          this.cooldownUntil.set(room.roomId, Date.now() + ERROR_COOLDOWN_MS);
           // eslint-disable-next-line no-console
           console.warn(`[backfill] ${room.roomId} backfill failed:`, err);
         })
         .finally(() => {
           if (this.inFlight.get(room.roomId) === controller) {
             this.inFlight.delete(room.roomId);
+            // Immediately refill the freed slot instead of waiting for the next interval tick.
+            if (!this.stopped) {
+              queueMicrotask(() => this.tick(this.lastCtx));
+            }
           }
         });
     }
   }
 
   stop(): void {
+    this.stopped = true;
     for (const controller of this.inFlight.values()) controller.abort();
     this.inFlight.clear();
+    this.cooldownUntil.clear();
   }
 }
 
-/**
- * Drive a {@link BackfillScheduler} that incrementally hydrates each room's
- * timeline in the background, prioritised by user-facing signals (current
- * room, threads drawer state, unread/highlight counts, recent activity).
- *
- * Runs once at the top of the client UI. The scheduler picks a few rooms per
- * tick, calls `room.backgroundBackfill` on them, and aborts any that drop
- * out of priority. Aim is that by the time the user navigates somewhere, the
- * SDK is already returning a populated timeline, so consumers like
- * RoomTimeline and ThreadsDrawer don't have to compensate for an empty cache.
- */
 export const useBackgroundBackfill = (): void => {
   const mx = useMatrixClient();
   const selectedRoomId = useSelectedRoom();
@@ -197,10 +209,17 @@ export const useBackgroundBackfill = (): void => {
     schedulerRef.current = scheduler;
 
     const tick = () => scheduler.tick(ctxRef.current);
+    let timelineTimer: number | undefined;
+    const onTimeline = () => {
+      if (timelineTimer !== undefined) return;
+      timelineTimer = window.setTimeout(() => {
+        timelineTimer = undefined;
+        tick();
+      }, TIMELINE_THROTTLE_MS);
+    };
 
     tick();
     const onSync = () => tick();
-    const onTimeline = () => tick();
     mx.on(ClientEvent.Sync, onSync);
     mx.on(RoomEvent.Timeline, onTimeline);
     const intervalId = window.setInterval(tick, TICK_INTERVAL_MS);
@@ -209,6 +228,7 @@ export const useBackgroundBackfill = (): void => {
       mx.off(ClientEvent.Sync, onSync);
       mx.off(RoomEvent.Timeline, onTimeline);
       window.clearInterval(intervalId);
+      if (timelineTimer !== undefined) window.clearTimeout(timelineTimer);
       scheduler.stop();
       schedulerRef.current = undefined;
     };

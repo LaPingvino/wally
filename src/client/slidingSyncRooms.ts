@@ -1,50 +1,110 @@
-import type { MatrixClient } from 'matrix-js-sdk';
+import { RoomEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 
 // Per-room sliding-sync subscriptions.
 //
-// Under sliding sync the room LIST is delivered lean (timeline_limit 1), so a
-// room that hasn't been backfilled opens with ~1 event and only the members of
-// whoever is already in that lean window. Subscribing a room re-delivers it at
-// the subscription timeline_limit (50 in the fork) plus the `$LAZY` member
-// events for those senders; SlidingSyncSdk merges the extra events into the
-// existing live timeline as scrollback. So a single subscribe-on-open inflates
-// the chat to a usable depth + sender names in one round-trip — which is the
-// difference that makes WukkieMail's rooms come up complete and cinny's didn't.
-//
-// No-op under classic /sync: getSlidingSync() returns undefined there, so the
-// classic pagination path is left entirely untouched. Mirrors WukkieMail's
-// MatrixSource.subscribeRoom.
+// Single source of truth for per-room subscriptions per MatrixClient:
+//   - Prefers Tier 0's `ss.subscribeRoom(roomId)` (merges into desired subs,
+//     upgrades shelled m.direct rooms, prunes left rooms automatically).
+//   - Falls back to merging into `ss.getRoomSubscriptions()` (never clobbering
+//     m.direct seeds), caps LRU size, prunes on leave, and scopes all state in a
+//     WeakMap<MatrixClient, ...> so multi-account/logout never leaks room IDs.
 
 type SlidingSyncLike = {
+  subscribeRoom?: (roomId: string) => void;
+  getRoomSubscriptions?: () => Set<string>;
   modifyRoomSubscriptions: (s: Set<string>) => void;
   resend?: () => void;
 };
 
+const MAX_CLIENT_SUBS = 60;
+
+interface ClientSubState {
+  // Ordered oldest → newest for LRU pruning when falling back to modifyRoomSubscriptions.
+  opened: string[];
+  leaveWired: boolean;
+}
+
+const stateByClient = new WeakMap<MatrixClient, ClientSubState>();
+
+function getState(mx: MatrixClient): ClientSubState {
+  let st = stateByClient.get(mx);
+  if (!st) {
+    st = { opened: [], leaveWired: false };
+    stateByClient.set(mx, st);
+  }
+  return st;
+}
+
 const getSlidingSync = (mx: MatrixClient): SlidingSyncLike | undefined =>
   (mx as unknown as { getSlidingSync?: () => SlidingSyncLike | undefined }).getSlidingSync?.();
 
-const subscribed = new Set<string>();
+function touchLru(list: string[], roomId: string): boolean {
+  const idx = list.indexOf(roomId);
+  if (idx !== -1) {
+    list.splice(idx, 1);
+    list.push(roomId);
+    return false;
+  }
+  list.push(roomId);
+  return true;
+}
 
-// Returns true when this call actually changed the subscription set —
-// modifyRoomSubscriptions queues the resend itself, so a caller that also wants
-// a bumpSync can skip it (it would be a second queued resend for the same
-// change).
-//
-// The subscription goes out on the request AFTER the one in flight: the SDK's
-// resend no longer aborts, because Continuwuity marks rooms as delivered when it
-// BUILDS a response, so an aborted batch is lost for good — that was the
-// "chat opens late / half-empty" bug. The opened room still fills immediately via
-// RoomView's backgroundBackfill; the subscription just deepens it a beat later.
+function wireLeavePruning(mx: MatrixClient, st: ClientSubState): void {
+  if (st.leaveWired) return;
+  st.leaveWired = true;
+  mx.on(RoomEvent.MyMembership, (room: Room, membership: string) => {
+    if (membership !== 'leave' && membership !== 'ban') return;
+    const idx = st.opened.indexOf(room.roomId);
+    if (idx !== -1) st.opened.splice(idx, 1);
+    const ss = getSlidingSync(mx);
+    if (!ss || ss.subscribeRoom) return; // SDK handles leave pruning when subscribeRoom exists
+    try {
+      const current = new Set(ss.getRoomSubscriptions?.() ?? st.opened);
+      if (current.delete(room.roomId)) {
+        ss.modifyRoomSubscriptions(current);
+      }
+    } catch {
+      // ignore if sync is stopped
+    }
+  });
+}
+
+// Returns true when this call actually added/upgraded the subscription —
+// modifyRoomSubscriptions / subscribeRoom queues the resend itself, so a caller
+// that also wants a bumpSync can skip it.
 export function subscribeRoom(mx: MatrixClient, roomId: string): boolean {
   const ss = getSlidingSync(mx);
-  if (!ss || subscribed.has(roomId)) return false;
-  subscribed.add(roomId);
+  if (!ss) return false;
+  const st = getState(mx);
+  wireLeavePruning(mx, st);
+
+  const isNew = touchLru(st.opened, roomId);
+  if (typeof ss.subscribeRoom === 'function') {
+    // Always let the SDK upgrade a shelled m.direct room on first open; for
+    // already-subscribed full rooms it's a cheap no-op.
+    const isShelled = (ss as unknown as { isRoomShelled?: (id: string) => boolean }).isRoomShelled?.(roomId) ?? false;
+    if (!isNew && !isShelled) return false;
+    try {
+      ss.subscribeRoom(roomId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  if (!isNew) return false;
   try {
-    ss.modifyRoomSubscriptions(new Set(subscribed));
+    // Merge into existing SDK subscriptions (preserving m.direct seeds) instead
+    // of overwriting the whole set.
+    const merged = new Set(ss.getRoomSubscriptions?.() ?? []);
+    while (st.opened.length > MAX_CLIENT_SUBS) {
+      const evicted = st.opened.shift();
+      if (evicted && evicted !== roomId) merged.delete(evicted);
+    }
+    merged.add(roomId);
+    ss.modifyRoomSubscriptions(merged);
     return true;
   } catch {
-    // resend can throw if the sync isn't running yet; the subscription is
-    // already recorded and will be sent on the next request.
     return false;
   }
 }
