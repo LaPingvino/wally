@@ -1,5 +1,5 @@
 import { atom, useAtom, useSetAtom } from 'jotai';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { settingsAtom } from '../state/settings';
 import { useMatrixClient } from './useMatrixClient';
@@ -43,12 +43,16 @@ export function useSettingsSyncEffect(): void {
   // (applyRemoteEnabled), so the global on/off keeps following the account.
   const effectiveSync = syncEnabled && !settings.settingsSyncPausedLocally;
 
-  // Block uploads until the initial load from account data has run.
-  // Without this, a fresh enable of sync on a new device would race the
-  // first event delivery and upload the local defaults, clobbering any
-  // existing remote state.
+  // Block uploads until the initial server-authoritative load has finished.
+  // Without this, a fresh device under sliding sync races ahead of the
+  // initial server fetch and uploads local defaults, clobbering remote state.
+  const [serverBootDone, setServerBootDone] = useState(false);
   const initialLoadedRef = useRef(false);
   const pendingTokensRef = useRef<string[]>([]);
+  // Snapshot of the last synced payload (without synctoken) so local-only
+  // setting changes and incoming remote applications never trigger redundant
+  // uploads back to the server.
+  const lastSyncedJsonRef = useRef<string | null>(null);
 
   // Mirror the cross-device ENABLE switch from account data onto this device,
   // REGARDLESS of the local switch — this is what makes "sync my settings" follow
@@ -64,25 +68,34 @@ export function useSettingsSyncEffect(): void {
     [setSettings]
   );
 
-  // On mount, reconcile the enable flag from the SERVER-authoritative blob: under
-  // sliding sync the local account-data copy can be starved on a restored pos, so
-  // we fetch it and seed the local store — both so the flag is read, and so the
-  // gated initial-load effect can then find the synced settings to apply.
+  // On mount, reconcile the enable flag & blob from the SERVER-authoritative copy:
+  // under sliding sync the local account-data copy can be starved or stale on a
+  // restored pos, so we force-fetch from the server before enabling uploads.
   useEffect(() => {
     let cancelled = false;
+    setServerBootDone(false);
+    initialLoadedRef.current = false;
     const loaded = mx.getAccountData(SETTINGS_SYNC_EVENT_TYPE)?.getContent();
     if (loaded) applyRemoteEnabled(loaded);
-    mx.getAccountDataFromServer(SETTINGS_SYNC_EVENT_TYPE)
+    const getFromServer = mx.getAccountDataFromServer as unknown as (
+      type: string,
+      forceServer?: boolean
+    ) => Promise<Record<string, unknown> | undefined>;
+    getFromServer
+      .call(mx, SETTINGS_SYNC_EVENT_TYPE, true)
       .then((content) => {
-        if (cancelled || !content) return;
-        if (!mx.getAccountData(SETTINGS_SYNC_EVENT_TYPE)) {
+        if (cancelled) return;
+        if (content) {
           mx.store?.storeAccountDataEvents?.([
-            new MatrixEvent({ type: SETTINGS_SYNC_EVENT_TYPE, content: content as Record<string, unknown> }),
+            new MatrixEvent({ type: SETTINGS_SYNC_EVENT_TYPE, content }),
           ]);
+          applyRemoteEnabled(content);
         }
-        applyRemoteEnabled(content);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setServerBootDone(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -92,21 +105,28 @@ export function useSettingsSyncEffect(): void {
     if (!effectiveSync) {
       initialLoadedRef.current = false;
       pendingTokensRef.current = [];
+      lastSyncedJsonRef.current = null;
       return;
     }
+    if (!serverBootDone) return;
     const event = mx.getAccountData(SETTINGS_SYNC_EVENT_TYPE);
+    let baseline = settingsRef.current;
     if (event) {
       const { synctoken: _ignored, ...content } = event.getContent() as Record<string, unknown>;
       const merged = deserializeFromSync(content, settingsRef.current);
       if (merged) {
+        baseline = merged;
         if (!syncableEqual(merged, settingsRef.current)) {
           setSettings(merged);
         }
         setLastSynced(Date.now());
       }
     }
+    // Only record baseline as already-synced when a server blob existed; if no
+    // blob exists yet, leave null so enabling sync on a first device uploads it.
+    lastSyncedJsonRef.current = event ? JSON.stringify(serializeForSync(baseline)) : null;
     initialLoadedRef.current = true;
-  }, [mx, effectiveSync, setSettings, setLastSynced]);
+  }, [mx, effectiveSync, serverBootDone, setSettings, setLastSynced]);
 
   const onAccountData = useCallback(
     (event: MatrixEvent) => {
@@ -138,6 +158,9 @@ export function useSettingsSyncEffect(): void {
       const { synctoken: _ignored, ...content } = rawContent;
       const merged = deserializeFromSync(content, settingsRef.current);
       if (!merged) return;
+      // Record the incoming remote payload BEFORE setSettings so the upload
+      // effect sees no diff and does not echo the remote change back.
+      lastSyncedJsonRef.current = JSON.stringify(serializeForSync(merged));
       if (!syncableEqual(merged, settingsRef.current)) {
         setSettings(merged);
       }
@@ -152,23 +175,36 @@ export function useSettingsSyncEffect(): void {
     if (!effectiveSync) return undefined;
     if (!initialLoadedRef.current) return undefined;
 
+    // Skip upload if nothing in the syncable subset actually changed (e.g. a
+    // local-only setting changed, or we just applied an incoming remote blob).
+    const payload = serializeForSync(settingsRef.current);
+    const payloadJson = JSON.stringify(payload);
+    if (payloadJson === lastSyncedJsonRef.current) return undefined;
+
     clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
+      const latestPayload = serializeForSync(settingsRef.current);
+      const latestJson = JSON.stringify(latestPayload);
+      if (latestJson === lastSyncedJsonRef.current) return;
       const token = newToken();
       const tokens = pendingTokensRef.current;
       tokens.push(token);
       if (tokens.length > ECHO_TOKEN_HISTORY) tokens.splice(0, tokens.length - ECHO_TOKEN_HISTORY);
       setSyncStatus('syncing');
-      const content = { ...serializeForSync(settingsRef.current), synctoken: token };
-      mx.setAccountData(SETTINGS_SYNC_EVENT_TYPE, content).catch(() => {
-        const i = pendingTokensRef.current.indexOf(token);
-        if (i !== -1) pendingTokensRef.current.splice(i, 1);
-        setSyncStatus('error');
-      });
+      const content = { ...latestPayload, synctoken: token };
+      mx.setAccountData(SETTINGS_SYNC_EVENT_TYPE, content)
+        .then(() => {
+          lastSyncedJsonRef.current = latestJson;
+        })
+        .catch(() => {
+          const i = pendingTokensRef.current.indexOf(token);
+          if (i !== -1) pendingTokensRef.current.splice(i, 1);
+          setSyncStatus('error');
+        });
     }, DEBOUNCE_MS);
 
     return () => clearTimeout(timerRef.current);
-  }, [mx, settings, effectiveSync, setSyncStatus]);
+  }, [mx, settings, effectiveSync, serverBootDone, setSyncStatus]);
 
   // Propagate an explicit OFF to account data so other sessions stop too. This is
   // the one write the gated upload effect above can't make (it early-returns when
