@@ -186,3 +186,17 @@ describe('SmallWidgetDriver.askOpenID', () => {
     expect(updates).toEqual([{ state: OpenIDRequestState.Allowed, token: { access_token: 'tok' } }]);
   });
 });
+
+describe('SmallWidgetDriver room scope (audit 2026-12-14)', () => {
+  it('refuses to send or read in another room, even if asked directly', async () => {
+    const driver = makeDriver(() => Promise.resolve({}));
+    await expect(
+      driver.sendEvent('m.room.message' as never, { msgtype: 'm.text', body: 'x' } as never, null, '!other:example.com'),
+    ).rejects.toThrow(/own room/);
+    await expect(
+      driver.readRoomTimeline('!other:example.com', 'm.room.message', undefined, undefined, 10, undefined),
+    ).resolves.toEqual([]);
+    await expect(driver.readRoomState('!other:example.com', 'eu.kiefte.issue', undefined)).resolves.toEqual([]);
+    await expect(driver.readEventRelations('$event:example.com', '!other:example.com')).rejects.toThrow();
+  });
+});

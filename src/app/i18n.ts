@@ -28,4 +28,14 @@ i18n
     },
   });
 
+// Keep <html lang> in sync with the UI language so screen readers use the
+// right pronunciation rules; index.html can only ship a static default.
+const syncDocumentLang = (lng: string | undefined) => {
+  if (lng && typeof document !== 'undefined') {
+    document.documentElement.lang = lng;
+  }
+};
+syncDocumentLang(i18n.resolvedLanguage ?? i18n.language);
+i18n.on('languageChanged', syncDocumentLang);
+
 export default i18n;

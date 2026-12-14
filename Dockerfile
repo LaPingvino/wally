@@ -3,6 +3,12 @@ FROM node:24.13.1-alpine AS builder
 
 WORKDIR /src
 
+# matrix-js-sdk is a git dependency; node:alpine ships no git, so npm ci
+# cannot fetch it without this. Its prepare script also runs `yarn build`
+# (even though the wally-dist branch ships a prebuilt lib/), so enable
+# corepack's yarn shim too.
+RUN apk add --no-cache git && corepack enable
+
 COPY .npmrc package.json package-lock.json /src/
 RUN npm ci
 COPY . /src/

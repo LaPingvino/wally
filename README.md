@@ -64,6 +64,10 @@ Serve the contents of `dist/` with any webserver after building, or use the `Doc
 
 ## Development
 
+Installing also needs `git` and `yarn` (v1) on PATH: the matrix-js-sdk fork is a
+git dependency whose prepare script runs `yarn build`, so `npm install` fails
+without them even though that branch ships a prebuilt `lib/`.
+
 ```sh
 npm install
 npm start        # development server
