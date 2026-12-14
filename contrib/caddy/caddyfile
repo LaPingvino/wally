@@ -3,4 +3,10 @@ cinny.domain.tld {
   root * /path/to/cinny/dist
   try_files {path} / index.html
   file_server
+
+  header X-Content-Type-Options "nosniff"
+  header Referrer-Policy "no-referrer"
+  # widget.html is embedded by other Matrix clients: no frame restriction there.
+  @notWidget not path /widget.html
+  header @notWidget X-Frame-Options "SAMEORIGIN"
 }

@@ -41,7 +41,8 @@ function IdentityProviderSettings({ authMetadata }: { authMetadata: ValidatedAut
       withSearchParam(authUrl, {
         action: accountManagementActions.profile,
       }),
-      '_blank'
+      '_blank',
+      'noopener,noreferrer'
     );
   }, [authMetadata, accountManagementActions]);
 

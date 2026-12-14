@@ -155,6 +155,15 @@ export class SmallWidgetDriver extends WidgetDriver {
     return granted;
   }
 
+  /**
+   * Defense in depth: capabilities already scope a widget to its own room,
+   * but the driver itself must never act on another room if a target room
+   * is supplied (audit 2026-12-14).
+   */
+  private isOwnRoom(roomId: string | null | undefined): boolean {
+    return !this.inRoomId || !roomId || roomId === this.inRoomId;
+  }
+
   public async sendEvent<K extends keyof StateEvents>(
     eventType: K,
     content: StateEvents[K],
@@ -178,6 +187,7 @@ export class SmallWidgetDriver extends WidgetDriver {
     const client = this.mxClient;
     const roomId = targetRoomId || this.inRoomId;
 
+    if (!this.isOwnRoom(roomId)) throw new Error('Widget may only act in its own room');
     if (!client || !roomId) throw new Error('Not in a room or not attached to a client');
 
     let r: { event_id: string } | null;
@@ -240,6 +250,7 @@ export class SmallWidgetDriver extends WidgetDriver {
     const client = this.mxClient;
     const roomId = targetRoomId || this.inRoomId;
 
+    if (!this.isOwnRoom(roomId)) throw new Error('Widget may only act in its own room');
     if (!client || !roomId) throw new Error('Not in a room or not attached to a client');
 
     let delayOpts;
@@ -382,6 +393,7 @@ export class SmallWidgetDriver extends WidgetDriver {
     limit: number,
     since: string | undefined
   ): Promise<IRoomEvent[]> {
+    if (!this.isOwnRoom(roomId)) return [];
     limit = limit > 0 ? Math.min(limit, Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER; // relatively arbitrary
 
     const room = this.mxClient.getRoom(roomId);
@@ -443,6 +455,7 @@ export class SmallWidgetDriver extends WidgetDriver {
     eventType: string,
     stateKey: string | undefined
   ): Promise<IRoomEvent[]> {
+    if (!this.isOwnRoom(roomId)) return [];
     const room = this.mxClient.getRoom(roomId);
     if (room === null) return [];
     const state = room.getLiveTimeline().getState(Direction.Forward);
@@ -474,7 +487,7 @@ export class SmallWidgetDriver extends WidgetDriver {
     const dir = direction as Direction;
     roomId = roomId ?? this.inRoomId ?? undefined;
 
-    if (typeof roomId !== 'string') {
+    if (typeof roomId !== 'string' || !this.isOwnRoom(roomId)) {
       throw new Error('Error while reading the current room');
     }
 

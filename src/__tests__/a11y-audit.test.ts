@@ -238,3 +238,17 @@ describe('No interactive elements without accessible names', () => {
     }
   });
 });
+
+describe('Zoom and document language (audit 2026-12-14)', () => {
+  it('index.html viewport does not disable pinch zoom', () => {
+    const html = readFileSync(join(__dirname, '..', '..', 'index.html'), 'utf-8');
+    const viewport = html.match(/<meta name="viewport"[^>]*>/)?.[0] ?? '';
+    expect(viewport).not.toMatch(/maximum-scale|user-scalable\s*=\s*no/);
+  });
+
+  it('i18n syncs <html lang> with the UI language', () => {
+    const src = readSrc('i18n.ts');
+    expect(src).toMatch(/document\.documentElement\.lang/);
+    expect(src).toMatch(/languageChanged/);
+  });
+});

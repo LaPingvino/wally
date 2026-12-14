@@ -30,7 +30,28 @@
   status = 200
 
 [[redirects]]
+  from = "/widget.html"
+  to = "/widget.html"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200
   force = true
+
+# App must not be framed (clickjacking); widget.html is embedded by other
+# Matrix clients, so the later, more specific rule lifts the frame header
+# for it. Verify on a deploy preview that the override wins.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"
+    X-Frame-Options = "SAMEORIGIN"
+
+[[headers]]
+  for = "/widget.html"
+  [headers.values]
+    X-Frame-Options = "ALLOWALL"
