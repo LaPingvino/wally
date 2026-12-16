@@ -18,6 +18,7 @@ import App from './app/pages/App';
 import './app/i18n';
 import { pushSessionToSW } from './sw-session';
 import { getFallbackSession } from './app/state/sessions';
+import { isFramedCrossOrigin, renderFramedNotice } from './app/utils/frameGuard';
 
 document.body.classList.add(configClass, varsClass);
 
@@ -56,6 +57,10 @@ if ('serviceWorker' in navigator) {
 }
 
 const mountApp = () => {
+  if (isFramedCrossOrigin(window)) {
+    renderFramedNotice(document, window.location.href);
+    return;
+  }
   const rootContainer = document.getElementById('root');
 
   if (rootContainer === null) {

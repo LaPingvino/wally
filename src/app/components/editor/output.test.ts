@@ -67,4 +67,17 @@ describe('editor output escaping', () => {
     );
     expect(html).not.toContain('" onclick="');
   });
+
+  it('clamps heading level from untrusted fragments', () => {
+    const heading = (level: unknown) =>
+      toMatrixCustomHTML(
+        [{ type: BlockType.Heading, level, children: [{ text: 'x' }] }] as never,
+        {}
+      );
+    expect(heading('1><img src=x onerror=alert(1)')).toBe('<h1>x</h1>');
+    expect(heading(9)).toBe('<h6>x</h6>');
+    expect(heading(0)).toBe('<h1>x</h1>');
+    expect(heading(2.7)).toBe('<h2>x</h2>');
+    expect(heading(3)).toBe('<h3>x</h3>');
+  });
 });

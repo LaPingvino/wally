@@ -41,8 +41,13 @@ const elementToCustomHtml = (node: CustomElement, children: string): string => {
   switch (node.type) {
     case BlockType.Paragraph:
       return `${children}<br/>`;
-    case BlockType.Heading:
-      return `<h${node.level}>${children}</h${node.level}>`;
+    case BlockType.Heading: {
+      // level can come from a pasted Slate fragment (arbitrary JSON), so
+      // never interpolate it raw: clamp to an integer heading 1-6.
+      const n = Math.trunc(Number(node.level));
+      const level = Number.isFinite(n) ? Math.min(6, Math.max(1, n)) : 1;
+      return `<h${level}>${children}</h${level}>`;
+    }
     case BlockType.CodeLine:
       return `${children}\n`;
     case BlockType.CodeBlock:

@@ -41,17 +41,13 @@
   status = 200
   force = true
 
-# App must not be framed (clickjacking); widget.html is embedded by other
-# Matrix clients, so the later, more specific rule lifts the frame header
-# for it. Verify on a deploy preview that the override wins.
+# No X-Frame-Options here: Netlify documents no way for a more specific rule
+# to remove a header that a /* rule sets, and widget.html must stay embeddable by other
+# Matrix clients. The app page guards itself against cross-origin framing
+# instead (src/app/utils/frameGuard.ts), which also covers hosts that cannot
+# set headers at all (GitHub Pages).
 [[headers]]
   for = "/*"
   [headers.values]
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "no-referrer"
-    X-Frame-Options = "SAMEORIGIN"
-
-[[headers]]
-  for = "/widget.html"
-  [headers.values]
-    X-Frame-Options = "ALLOWALL"
