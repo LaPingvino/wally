@@ -4,7 +4,7 @@ const MAX_RETRIES = 4;
 /** Never wait on the worker forever — fall back to the blind ladder after this. */
 const SW_CONTROL_TIMEOUT = 15000;
 
-const swSupported = (): boolean => 'serviceWorker' in navigator;
+const swSupported = (): boolean => typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
 const swControlling = (): boolean => !swSupported() || !!navigator.serviceWorker.controller;
 
 /**
@@ -128,4 +128,92 @@ export const useImageRetry = (
   }, []);
 
   return { retryKey, failed, onError };
+};
+
+export type MediaRetryDeps = {
+  swControls: () => boolean;
+  whenControls: (cb: () => void) => () => void;
+  rand: () => number;
+};
+
+/**
+ * Schedule one automatic retry of a failed media load, using the same
+ * decision as the avatar ladder: an uncontrolled failure waits for the
+ * worker (spending no attempt), a controlled one backs off, and after
+ * MAX_RETRIES the caller falls back to its manual Retry button.
+ *
+ * Timeline images/videos need this just as much as avatars: a request
+ * issued before the worker controls the page (first load, worker update,
+ * fresh sign-in) goes out without the auth header, 401s on servers with
+ * unauthenticated media disabled, and — without this — stays broken
+ * behind a manual Retry button for the rest of the session even though
+ * the worker is ready a moment later.
+ *
+ * Returns the decision (so the caller can count spent attempts) and a
+ * cleanup that cancels the pending retry.
+ */
+export const scheduleMediaRetry = (
+  attempts: number,
+  retry: () => void,
+  deps: MediaRetryDeps = {
+    swControls: swControlling,
+    whenControls: whenSwControls,
+    rand: Math.random,
+  }
+): { decision: RetryDecision; cleanup: () => void } => {
+  const decision = decideImageRetry(deps.swControls(), attempts, deps.rand());
+  if (decision.type === 'wait-for-sw') {
+    return { decision, cleanup: deps.whenControls(retry) };
+  }
+  if (decision.type === 'retry') {
+    const timer = setTimeout(retry, decision.delayMs);
+    return { decision, cleanup: () => clearTimeout(timer) };
+  }
+  return { decision, cleanup: () => undefined };
+};
+
+/**
+ * Component wrapper around scheduleMediaRetry: owns the attempt counter
+ * and pending-retry cleanup, resets when `resetKey` (the media URL)
+ * changes. `scheduleRetry` returns false when the ladder is exhausted
+ * and the caller should show its manual Retry UI.
+ */
+export const useMediaAutoRetry = (resetKey?: string) => {
+  const attemptRef = useRef(0);
+  const cleanupRef = useRef<(() => void) | undefined>(undefined);
+  const [retrying, setRetrying] = useState(false);
+
+  useEffect(() => {
+    attemptRef.current = 0;
+    setRetrying(false);
+    return () => {
+      cleanupRef.current?.();
+      cleanupRef.current = undefined;
+    };
+  }, [resetKey]);
+
+  const scheduleRetry = useCallback((retry: () => void): boolean => {
+    cleanupRef.current?.();
+    const { decision, cleanup } = scheduleMediaRetry(attemptRef.current, () => {
+      setRetrying(false);
+      retry();
+    });
+    if (decision.type === 'fail') {
+      setRetrying(false);
+      return false;
+    }
+    if (decision.type === 'retry') attemptRef.current += 1;
+    cleanupRef.current = cleanup;
+    setRetrying(true);
+    return true;
+  }, []);
+
+  const resetRetries = useCallback(() => {
+    attemptRef.current = 0;
+    cleanupRef.current?.();
+    cleanupRef.current = undefined;
+    setRetrying(false);
+  }, []);
+
+  return { scheduleRetry, resetRetries, retrying };
 };

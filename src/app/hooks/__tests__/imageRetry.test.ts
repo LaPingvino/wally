@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { decideImageRetry } from '../useImageRetry';
+import { describe, expect, it, vi } from 'vitest';
+import { decideImageRetry, scheduleMediaRetry } from '../useImageRetry';
 
 const MAX_RETRIES = 4;
 
@@ -43,5 +43,60 @@ describe('decideImageRetry', () => {
       expect(at(r)).toBeGreaterThanOrEqual(375);
       expect(at(r)).toBeLessThanOrEqual(625);
     });
+  });
+});
+
+describe('scheduleMediaRetry (timeline media)', () => {
+  it('waits for SW control without spending an attempt, then retries', () => {
+    let fire: (() => void) | undefined;
+    const retry = vi.fn();
+    const { decision } = scheduleMediaRetry(99, retry, {
+      swControls: () => false,
+      whenControls: (cb) => {
+        fire = cb;
+        return () => undefined;
+      },
+      rand: () => 0.5,
+    });
+    expect(decision.type).toBe('wait-for-sw');
+    expect(retry).not.toHaveBeenCalled();
+    fire?.();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries on the backoff ladder when controlled, cleanup cancels', () => {
+    vi.useFakeTimers();
+    try {
+      const retry = vi.fn();
+      const deps = {
+        swControls: () => true,
+        whenControls: () => () => undefined,
+        rand: () => 0.5,
+      };
+      const first = scheduleMediaRetry(0, retry, deps);
+      expect(first.decision).toEqual({ type: 'retry', delayMs: 500 });
+      vi.advanceTimersByTime(499);
+      expect(retry).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(retry).toHaveBeenCalledTimes(1);
+
+      const second = scheduleMediaRetry(1, retry, deps);
+      second.cleanup();
+      vi.advanceTimersByTime(10000);
+      expect(retry).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fails (manual Retry) only after the ladder is exhausted', () => {
+    const retry = vi.fn();
+    const { decision } = scheduleMediaRetry(4, retry, {
+      swControls: () => true,
+      whenControls: () => () => undefined,
+      rand: () => 0.5,
+    });
+    expect(decision.type).toBe('fail');
+    expect(retry).not.toHaveBeenCalled();
   });
 });

@@ -31,6 +31,7 @@ import {
   mxcUrlToHttp,
 } from '../../../utils/matrix';
 import { useMediaAuthentication } from '../../../hooks/useMediaAuthentication';
+import { useMediaAutoRetry } from '../../../hooks/useImageRetry';
 import { validBlurHash } from '../../../utils/blurHash';
 
 type RenderVideoProps = {
@@ -77,6 +78,7 @@ export const VideoContent = as<'div', VideoContentProps>(
 
     const [load, setLoad] = useState(false);
     const [error, setError] = useState(false);
+    const { scheduleRetry, resetRetries, retrying } = useMediaAutoRetry(url);
     const [blurred, setBlurred] = useState(markedAsSpoiler ?? false);
 
     const [srcState, loadSrc] = useAsyncCallback(
@@ -97,13 +99,28 @@ export const VideoContent = as<'div', VideoContentProps>(
     };
     const handleError = () => {
       setLoad(false);
-      setError(true);
+      const scheduled = scheduleRetry(() => {
+        setError(false);
+        loadSrc();
+      });
+      if (!scheduled) setError(true);
     };
 
     const handleRetry = () => {
+      resetRetries();
       setError(false);
       loadSrc();
     };
+
+    // The download itself fails in loadSrc when the service worker was
+    // not yet controlling the page (no auth header); retry automatically
+    // instead of stranding the video behind the manual Retry button.
+    useEffect(() => {
+      if (srcState.status === AsyncStatus.Error) {
+        scheduleRetry(() => loadSrc());
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [srcState.status]);
 
     useEffect(() => {
       if (autoPlay) loadSrc();
@@ -192,7 +209,7 @@ export const VideoContent = as<'div', VideoContentProps>(
               <Spinner variant="Secondary" />
             </Box>
           )}
-        {(error || srcState.status === AsyncStatus.Error) && (
+        {(error || srcState.status === AsyncStatus.Error) && !retrying && (
           <Box className={css.AbsoluteContainer} alignItems="Center" justifyContent="Center">
             <TooltipProvider
               tooltip={

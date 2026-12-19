@@ -29,6 +29,7 @@ import { FALLBACK_MIMETYPE } from '../../../utils/mimeTypes';
 import { stopPropagation } from '../../../utils/keyboard';
 import { decryptFile, downloadEncryptedMedia, mxcUrlToHttp } from '../../../utils/matrix';
 import { useMediaAuthentication } from '../../../hooks/useMediaAuthentication';
+import { useMediaAutoRetry } from '../../../hooks/useImageRetry';
 import { ModalWide } from '../../../styles/Modal.css';
 import { validBlurHash } from '../../../utils/blurHash';
 
@@ -82,6 +83,8 @@ export const ImageContent = as<'div', ImageContentProps>(
 
     const [load, setLoad] = useState(false);
     const [error, setError] = useState(false);
+    const [remountKey, setRemountKey] = useState(0);
+    const { scheduleRetry, resetRetries, retrying } = useMediaAutoRetry(url);
     const [viewer, setViewer] = useState(false);
     const [blurred, setBlurred] = useState(markedAsSpoiler ?? false);
 
@@ -104,13 +107,32 @@ export const ImageContent = as<'div', ImageContentProps>(
     };
     const handleError = () => {
       setLoad(false);
-      setError(true);
+      // A load that failed before the service worker controlled the page
+      // never carried the auth header; retry once it does (or on the
+      // backoff ladder) instead of stranding the image behind Retry.
+      const scheduled = scheduleRetry(() => {
+        setError(false);
+        setRemountKey((n) => n + 1);
+        loadSrc();
+      });
+      if (!scheduled) setError(true);
     };
 
     const handleRetry = () => {
+      resetRetries();
       setError(false);
+      setRemountKey((n) => n + 1);
       loadSrc();
     };
+
+    // Encrypted images fail in loadSrc (the ciphertext fetch), not in the
+    // <img>; give that path the same automatic retry.
+    useEffect(() => {
+      if (srcState.status === AsyncStatus.Error) {
+        scheduleRetry(() => loadSrc());
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [srcState.status]);
 
     useEffect(() => {
       if (autoPlay) loadSrc();
@@ -168,7 +190,7 @@ export const ImageContent = as<'div', ImageContentProps>(
           </Box>
         )}
         {srcState.status === AsyncStatus.Success && (
-          <Box className={classNames(css.AbsoluteContainer, blurred && css.Blur)}>
+          <Box key={remountKey} className={classNames(css.AbsoluteContainer, blurred && css.Blur)}>
             {renderImage({
               alt: body,
               title: body,
@@ -220,7 +242,7 @@ export const ImageContent = as<'div', ImageContentProps>(
               <Spinner variant="Secondary" />
             </Box>
           )}
-        {(error || srcState.status === AsyncStatus.Error) && (
+        {(error || srcState.status === AsyncStatus.Error) && !retrying && (
           <Box className={css.AbsoluteContainer} alignItems="Center" justifyContent="Center">
             <TooltipProvider
               tooltip={

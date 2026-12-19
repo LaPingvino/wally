@@ -11,6 +11,7 @@ import {
 } from '../../afterLoginRedirectPath';
 import { getHomePath } from '../../pathUtils';
 import { setFallbackSession } from '../../../state/sessions';
+import { pushSessionToSW } from '../../../../sw-session';
 
 export enum GetBaseUrlError {
   NotAllow = 'NotAllow',
@@ -115,6 +116,10 @@ export const useLoginComplete = (data?: CustomLoginResponse) => {
     if (data) {
       const { response: loginRes, baseUrl: loginBaseUrl } = data;
       setFallbackSession(loginRes.access_token, loginRes.device_id, loginRes.user_id, loginBaseUrl);
+      // Hand the fresh session to the service worker now; otherwise the
+      // first authenticated-media requests after sign-in depend on the
+      // worker asking (and its 3s timeout serving them unauthenticated).
+      pushSessionToSW(loginBaseUrl, loginRes.access_token);
       const afterLoginRedirectUrl = getAfterLoginRedirectPath();
       deleteAfterLoginRedirectPath();
       navigate(afterLoginRedirectUrl ?? getHomePath(), { replace: true });

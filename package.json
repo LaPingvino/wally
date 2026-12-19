@@ -101,7 +101,7 @@
     "linkifyjs": "4.3.2",
     "livekit-client": "2.18.0",
     "markdown-it": "14.1.1",
-    "matrix-js-sdk": "github:LaPingvino/matrix-js-sdk#0dbfdbc4a6470375e2adff96e034552a7ea5c9f4",
+    "matrix-js-sdk": "https://github.com/LaPingvino/matrix-js-sdk/archive/0dbfdbc4a6470375e2adff96e034552a7ea5c9f4.tar.gz",
     "matrix-widget-api": "1.13.0",
     "millify": "6.1.0",
     "pdfjs-dist": "4.2.67",
